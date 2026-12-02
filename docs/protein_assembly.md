@@ -602,10 +602,14 @@ share 34 vertices.
 for every driver that has a scaffolding bond: the dynamics, the assembly and the minimizer. A
 parameter file written before that date ran the vertex bond without saying so and needs
 `scaffoldingBindingSite = vertex` to reproduce its run. In the minimizer the foot points are
-re-found once per iteration, after the line search, as the nearest vertex was; on the wrapped
-392-mer start of `RunDriversFlatTest` the first step's re-binding raises the bond energy by more
-than the step gained (total 5313 to 5946 pN nm) and the total falls from the second row on (4873
-after twelve iterations, mean force 24 to 10 pN). The vertex bond has the same unpriced re-binding.
+re-found where the nearest vertex was: at setup, on restart, and every
+`propagateScaffoldingInterv` (7) iterations from iteration 1000 on. On the wrapped 392-mer start
+of `RunDriversFlatTest` the total rises after the first step (5313 to 5946 pN nm) and falls from
+the second row on (4873 after twelve iterations, mean force 24 to 10 pN). That rise is the
+minimizer's spring-constant ramp, which takes `k` from 4.5 to 5.92 pN/nm after the first step
+(bond energy 3355 to 4288 pN nm), not a re-binding: there is none in the first 1000 iterations.
+(Corrected 2026-12-01; an earlier version of this paragraph blamed a per-iteration re-binding
+that does not exist. Details in `docs/surface_binding.md`, section 5.2.)
 Tests that are about the vertex bond (`ScafCovHarmonicBond`, two of `ProteinAssembly`, the legacy
 driver test) now ask for it by name.
 
@@ -1118,52 +1122,190 @@ lFace 15, dt 0.04 us, 2 wall substeps, surface bond, gagK* = 100, all monomers a
 18.8 ms; averages after 10 ms). `flattenability_slimed.py` fits a sphere to the monomers of every
 frame; the opening is the distance across the 16 broken bonds minus its value in the raw lattice.
 
-| run | fitted radius (nm) | model (nm) | c/c0 | model | sagitta (nm) | crack opening, mean / widest (nm) | expected from the measured curvature | E_lattice (pN nm) | model |
+**Corrected after the first version of this table.** The sphere was first fitted by the plain
+algebraic least squares (`|x - centre|^2 - R^2` linear in its unknowns). On a shallow, rough cap
+that fit is biased towards small spheres: 156 points on a cap of 32 nm arc radius and R = 145 nm
+with 1 nm of noise read 1.9 times the true curvature. The fit is now Pratt's (the same residual
+normalised by its gradient), which reads the same test within 1 % and a plane as zero, and the
+curvature is signed and averaged, not the radius. The cracked K = 100 runs moved most (0.352 to
+0.282 and 0.431 to 0.369); the intact run moved from 0.745 to 0.734.
+
+| run | radius `R0 / <c/c0>` (nm) | model (nm) | c/c0 | model | sagitta (nm) | crack opening, mean / widest (nm) | expected from the measured curvature | E_lattice (pN nm) | model |
 |---|---|---|---|---|---|---|---|---|---|
-| intact, K 100, lFace 15 | 67.2 ± 2.7 | 63.2 | 0.745 ± 0.030 | 0.791 | 8.28 | | | 87 ± 14 | 39 |
-| partial, K 100, lFace 15 | 75.6 ± 4.4 | 69.1 | 0.664 ± 0.038 | 0.723 | 7.42 | | | 97 ± 14 | 49 |
-| cracked, K 100, lFace 15 | 145 ± 23 | 111.4 | 0.352 ± 0.051 | 0.449 | 4.51 | 5.00 / 12.78 | 5.03 / 12.54 | 87 ± 10 | 64 |
-| cracked, K 100, lFace 20 | 118 ± 17 | 111.4 | 0.431 ± 0.058 | 0.449 | 5.47 | 4.69 / 12.06 | 4.67 / 11.65 | 71 ± 11 | 64 |
-| cracked, K 1000, lFace 20 | 58.0 ± 1.2 | 53.7 | 0.862 ± 0.017 | 0.930 | 9.67 | 1.41 / 4.03 | 1.47 / 3.67 | 34 ± 7 | 14 |
-| cracked, K 10^4, lFace 20 | 51.0 ± 0.3 | 50.4 | 0.980 ± 0.005 | 0.993 | 10.03 | 0.19 / 0.59 | 0.22 / 0.56 | 7.0 ± 2.5 | 1.5 |
+| intact, K 100, lFace 15 | 68.1 | 63.2 | 0.734 ± 0.030 | 0.791 | 8.28 | | | 87 ± 14 | 39 |
+| partial, K 100, lFace 15 | 77.3 | 69.1 | 0.647 ± 0.039 | 0.723 | 7.42 | | | 97 ± 14 | 49 |
+| cracked, K 100, lFace 15 | 177 | 111.4 | 0.282 ± 0.047 | 0.449 | 4.47 | 5.00 / 12.78 | 5.28 / 13.18 | 87 ± 10 | 64 |
+| cracked, K 100, lFace 20 | 136 | 111.4 | 0.369 ± 0.057 | 0.449 | 5.44 | 4.69 / 12.06 | 4.96 / 12.37 | 71 ± 11 | 64 |
+| cracked, K 1000, lFace 20 | 58.8 | 53.7 | 0.851 ± 0.020 | 0.930 | 9.67 | 1.41 / 4.03 | 1.59 / 3.96 | 34 ± 7 | 14 |
+| cracked, K 10^4, lFace 20 | 51.0 | 50.4 | 0.980 ± 0.005 | 0.993 | 10.03 | 0.19 / 0.59 | 0.23 / 0.58 | 7.0 ± 2.5 | 1.5 |
 
 ![Measured against model: the curvature the lattice keeps, and the opening of the crack](figures/lattice_flattenability_slimed.png)
 
 (`flattenability_slimed_figure.py`. ± is the standard deviation over frames, not an error of the
 mean; `c/c0` is averaged frame by frame. The raw lattice has radius 50 nm and sagitta 10.06 nm.)
 
-- **The order and the size of the effect are the model's.** At K = 100 the intact cap keeps 0.75
-  of its curvature, the cap with a 3-bond ligament 0.66, the cracked cap 0.35 to 0.43; the model
-  says 0.79, 0.72, 0.45. Cutting the last three bonds at the rim doubles the fitted radius; the
-  crack that stops short of the rim costs 11 % of the curvature.
-- **Every run is flatter than the model**, by 0.01 to 0.10 in `c/c0`. The membrane term has no
-  tension and the sheet's frame tension is not zero (0.14 pN/nm at lFace 20, section 10.6), which
-  pushes that way: a tension `sigma` on a cap of arc radius `a` acts roughly like `sigma a^2 / 8`
-  added to `kc`, 18 pN nm there. That is an estimate; I have not separated it from the error of `B`.
+- **The order of the effect is the model's.** At K = 100 the intact cap keeps 0.73 of its
+  curvature, the cap with a 3-bond ligament 0.65, the cracked cap 0.28 to 0.37; the model says
+  0.79, 0.72, 0.45. Cutting the last three bonds at the rim more than doubles the radius (77 to
+  177 nm); the crack that stops short of the rim costs 12 % of the curvature.
+- **Every run is flatter than the model**, by 0.01 to 0.17 in `c/c0`. The membrane term here has
+  no tension and the sheet's frame tension is not zero. Section 12.5 measures it in the lFace 15
+  runs (0.23 to 0.35 pN/nm) and adds it: the intact and partial caps then sit within 0.05 of the
+  model (slightly above it), and 60 % of the cracked cap's gap is gone.
 - **The crack opens as the flattened network says.** The opening of the fully flattened network,
   scaled by `1 - (c/c0)^2` of the run's own measured curvature, gives the mean and the widest
-  opening of all four cracked runs within 0.5 nm, from 0.2 to 12.8 nm. This checks the deformation
+  opening of all four cracked runs within 0.4 nm, from 0.2 to 12.8 nm. This checks the deformation
   along the defect on its own, without the membrane model.
 - **The lattice energy is not reproduced.** Measured `E_lattice` is 1.1 to 4.7 times the model's.
   The model has no fluctuations and no in-plane `theta` stiffness; treat it as a predictor of the
   shape, not of the energy.
-- The two cracked K = 100 runs differ (145 against 118 nm). They differ in mesh, growth rate and
-  length, and a sphere fitted to a nearly flat lattice is noisy (± 23 and ± 17 nm over frames);
-  one seed each.
+- The two cracked K = 100 runs differ: 0.282 at lFace 15 against 0.369 at lFace 20, with a block
+  standard error of 0.010 on each. They differ in mesh, growth rate and length; one seed each. The
+  frame tension depends on the mesh (section 10.6: 0.14 pN/nm at lFace 20; 12.5 measures 0.23 at
+  lFace 15), which explains about a third of the difference: the model of 12.5 says 0.38 with a
+  tension of 0.14 and 0.35 with 0.23. The sweep writes its area energy only when a
+  run ends, so its own tension is not measured yet.
 
-### 12.5 Using it, and what is not done
+### 12.5 A larger sample: stiffness, crack state, cap size
+
+`make_sample.py` adds 26 runs to the three K = 100 runs of 12.4, all with that protocol (300 nm
+clamped sheet, lFace 15, 6 ms, one seed; averages over 1.5 to 6 ms, 151 frames; all 26 ran to the
+end):
+
+- **stiffness**: intact, partial and cracked at gagK* = 30, 300, 1000;
+- **crack state**, at K = 100 on the full cap: the crack at half its length (8 bonds), the crack
+  with one bond left across its mouth at the rim, the crack plus a second radial cut opposite, three
+  radial cuts from r = 6 nm, an internal slit of half-length 16 nm;
+- **cap size**: the same lattice trimmed to 20, 24 and 28 nm of arc (58, 85, 115 monomers), intact
+  and with the crack, which still ends on the new rim, at K = 100 and 300. Larger caps need new
+  points from the mesh generator and are not here.
+
+**The frame tension of the sheet goes into the model.** `E_Area = us (A - A0)^2 / 2 A0` in
+`EnergyForce.csv` gives the tension of each run, `sigma = sqrt(2 us E_Area / A0)`. It is 0.233
+pN/nm under a lattice that lies flat (thermal undulations of a sheet held at its flat area) and
+rises linearly with the area the cap takes out of the plane, `dA = A^2 c^2 / 4 pi`, to 0.346 under
+the intact cap at K = 1000:
+
+```text
+    sigma = 0.233 + 3.67e-4 dA   (pN/nm, dA in nm^2; regression over the 29 runs)
+    E(c) of 12.4  +  sigma0 dA + slope dA^2 / 2
+```
+
+The slope is 14 % of `us / A0`, the value for a sheet that had to stretch by all of `dA`: most of
+the cap's area comes from elsewhere, and I have not looked where. The two numbers come from the
+membrane's area energy and describe this sheet at this mesh (section 10.6 reports 0.14 and 0.6
+pN/nm at lFace 20 and 10); no lattice quantity is fitted to the curvature. The tension adds
+`sigma A / 8 pi kc` to the membrane's bending cost: 13 % under the 20 nm cap, 35 to 52 % under the
+full one.
+
+![The sample against the model: stiffness, crack state, cap size](figures/lattice_flattenability_sample.png)
+
+(`flattenability_sample_figure.py`; error bars are the standard deviation over frames. The block
+standard error of the mean is 0.001 to 0.023.)
+
+| axis | lattice | monomers | arc radius (nm) | broken bonds | network E / k (nm^2) | K | c/c0 measured | model, no tension | model, with tension | sigma (pN/nm) | opening, mean / widest (nm) | expected |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| stiffness | intact | 156 | 32.4 | 0 | 2.437 | 30 | 0.170 ± 0.079 | 0.296 | 0.184 | 0.236 |  |  |
+| | | | | | | 100 | 0.734 ± 0.030 | 0.791 | 0.690 | 0.294 |  |  |
+| | | | | | | 300 | 0.911 ± 0.013 | 0.933 | 0.899 | 0.330 |  |  |
+| | | | | | | 1000 | 0.974 ± 0.005 | 0.980 | 0.970 | 0.346 |  |  |
+| stiffness | crack stops 3 bonds short | 156 | 32.4 | 13 | 1.781 | 30 | 0.112 ± 0.067 | 0.230 | 0.152 | 0.234 | -0.97 / 0.09 | -1.08 / 0.21 |
+| | | | | | | 100 | 0.647 ± 0.039 | 0.723 | 0.601 | 0.280 | -0.70 / -0.04 | -0.64 / 0.12 |
+| | | | | | | 300 | 0.880 ± 0.016 | 0.912 | 0.867 | 0.323 | -0.34 / -0.07 | -0.25 / 0.05 |
+| | | | | | | 1000 | 0.964 ± 0.006 | 0.974 | 0.960 | 0.343 | -0.13 / -0.03 | -0.08 / 0.01 |
+| stiffness | crack to the rim | 156 | 32.4 | 16 | 0.481 | 30 | 0.059 ± 0.051 | 0.152 | 0.113 | 0.233 | 5.39 / 13.67 | 5.72 / 14.26 |
+| | | | | | | 100 | 0.282 ± 0.047 | 0.449 | 0.347 | 0.245 | 5.00 / 12.78 | 5.28 / 13.18 |
+| | | | | | | 300 | 0.587 ± 0.031 | 0.774 | 0.685 | 0.281 | 3.53 / 9.36 | 3.77 / 9.39 |
+| | | | | | | 1000 | 0.817 ± 0.018 | 0.930 | 0.896 | 0.319 | 1.70 / 4.83 | 1.91 / 4.77 |
+| crack | half-length crack | 156 | 32.4 | 8 | 2.106 | 100 | 0.698 ± 0.034 | 0.761 | 0.650 | 0.288 | -0.37 / -0.20 | -0.44 / -0.15 |
+| crack | one bond left at the rim | 156 | 32.4 | 15 | 1.697 | 100 | 0.636 ± 0.040 | 0.712 | 0.587 | 0.279 | -0.68 / 0.26 | -0.58 / 0.62 |
+| crack | internal slit, half-length 16 nm | 156 | 32.4 | 15 | 1.551 | 100 | 0.594 ± 0.045 | 0.690 | 0.561 | 0.274 | -0.86 / -0.25 | -0.90 / -0.18 |
+| crack | two cracks to the rim | 156 | 32.4 | 29 | 0.180 | 100 | 0.198 ± 0.046 | 0.378 | 0.299 | 0.239 | 2.48 / 8.14 | 2.62 / 8.36 |
+| crack | three radial cuts | 156 | 32.4 | 33 | 0.123 | 100 | 0.185 ± 0.046 | 0.366 | 0.291 | 0.238 | 1.50 / 4.19 | 1.51 / 4.17 |
+| size | intact | 58 | 19.7 | 0 | 0.070 | 100 | 0.451 ± 0.085 | 0.380 | 0.347 | 0.238 |  |  |
+| | | | | | | 300 | 0.765 ± 0.046 | 0.685 | 0.653 | 0.241 |  |  |
+| size | crack to the rim | 58 | 19.7 | 10 | 0.019 | 100 | 0.336 ± 0.084 | 0.351 | 0.323 | 0.237 | 0.71 / 2.01 | 0.80 / 2.15 |
+| | | | | | | 300 | 0.605 ± 0.059 | 0.630 | 0.599 | 0.239 | 0.52 / 1.51 | 0.57 / 1.53 |
+| size | intact | 85 | 24.0 | 0 | 0.295 | 100 | 0.502 ± 0.073 | 0.465 | 0.403 | 0.242 |  |  |
+| | | | | | | 300 | 0.823 ± 0.032 | 0.788 | 0.747 | 0.254 |  |  |
+| size | crack to the rim | 85 | 24.0 | 12 | 0.069 | 100 | 0.303 ± 0.070 | 0.367 | 0.323 | 0.237 | 1.55 / 4.40 | 1.65 / 4.55 |
+| | | | | | | 300 | 0.586 ± 0.050 | 0.661 | 0.614 | 0.245 | 1.14 / 3.29 | 1.20 / 3.29 |
+| size | intact | 115 | 28.0 | 0 | 0.717 | 100 | 0.559 ± 0.055 | 0.574 | 0.477 | 0.253 |  |  |
+| | | | | | | 300 | 0.849 ± 0.023 | 0.856 | 0.811 | 0.279 |  |  |
+| size | crack to the rim | 115 | 28.0 | 12 | 0.156 | 100 | 0.267 ± 0.057 | 0.385 | 0.323 | 0.239 | 2.27 / 6.09 | 2.44 / 6.37 |
+| | | | | | | 300 | 0.557 ± 0.041 | 0.693 | 0.627 | 0.256 | 1.68 / 4.59 | 1.81 / 4.72 |
+
+Measured minus model over the 29 runs: rms 0.096 without the tension, 0.063 with it (range -0.107
+to +0.112; intact +0.056, closed loops +0.022, cracks to the rim -0.055 on average).
+
+- **Stiffness.** The intact and the partial cap follow the model with tension within 0.05 from
+  K = 30 to 1000. The cracked cap is below it at every K, by 0.05 to 0.10. In stiffness: the
+  cracked cap at K = 300 keeps what the intact cap keeps near K = 75, and at K = 1000 what the
+  intact cap keeps near K = 170, so the crack costs a factor of 4 to 6 in K where the model's
+  `B_eff` says 3.6.
+- **Crack state.** The eight lattices at K = 100 fall into the two groups of 12.3. A crack that
+  ends inside the lattice keeps 0.59 to 0.70 (intact 0.73); a crack that reaches the rim keeps
+  0.19 to 0.28. One bond across the mouth of the crack is the difference between 0.28 and 0.64. The
+  measured order of all eight is the order of their network flattening energies.
+- **Cap size.** The intact cap keeps more of its curvature the larger it is (0.45, 0.50, 0.56,
+  0.73 at K = 100), which is the geometric rigidity growing as `a^6`. The cracked cap does not
+  (0.34, 0.30, 0.27, 0.28): it stays where bending and tension alone put it (0.31, 0.30, 0.29,
+  0.28, the model with the stretching term removed). The crack therefore costs little on a 20 nm
+  cap (0.34 against 0.45) and most of the curvature on the 32 nm one (0.28 against 0.73).
+- **The crack opens as the network says on every run**: mean opening within 0.35 nm and widest
+  within 0.6 nm of the flattened network's opening times `1 - (c/c0)^2`, for all 12 runs with a
+  crack to the rim, from 0.5 to 13.7 nm.
+
+Where the model is off, and what I checked:
+
+- **Intact caps are stiffer than the model, most on the small ones**: by 0.08 to 0.11 at 20 and
+  24 nm, 0.04 or less at 32 nm. Read as one number, the intact caps at
+  K >= 100 want `B` of 0.7 to 1.0 `K_theta` at every size, the caps cracked to the rim 0.2 to 0.5,
+  against the 0.433 used. I have not separated the candidates for the intact caps: the in-plane
+  stiffness of the `theta` terms, and the edge offset, which weighs more on a small cap.
+- **A cap cracked to the rim is flatter than the model on the 28 and 32 nm caps**, by 0.05 to 0.11
+  after the tension, and sits at the bending-and-tension value at every size: in these runs the
+  rim crack removes nearly all of the stretching rigidity, where the network keeps 7 to 27 % of
+  the intact value.
+- **Part of that is the single sphere.** `flattenability_diagnostics.py` fits spheres to patches of
+  three bonds around a monomer, which never span a crack. On the intact caps the patch curvature
+  equals the global one within 0.012. On the caps with one or two cracks to the rim it is higher
+  by 0.04 to 0.12 at K >= 100 (0.332 against 0.282 for the full cap at K = 100, 0.653 against
+  0.587 at K = 300), and then within 0.08 of the model with tension: the pieces keep about what
+  the model says and tilt against each other, so the whole reads flatter. The three-cut lattice is
+  the exception (0.176 local, 0.185 global, model 0.291). The crack's flanks also step out of
+  plane, by 0.8 to 1.2 nm at the rim on the full cap at K = 100 to 1000 and by 0.5 nm or less
+  on the smaller caps and the multi-cut lattices. The network of 12.2 holds every node on one
+  sphere, so neither freedom is in it.
+- **The mesh.** The lFace 20 sweep reads 0.37 where lFace 15 reads 0.28 (cracked, K = 100) and
+  0.85 against 0.82 at K = 1000: a mesh dependence the size of the model's residual. The tension
+  term above is measured on the lFace 15 sheet only.
+- One seed per point and 6 ms. The K = 30 lattices lie nearly flat and their curvature is noisy
+  (0.05 to 0.08 over frames).
+
+### 12.6 Using it, and what is not done
 
 ```text
     python analysis/cracked_lattice/flattenability.py <cracked.json> [--family]
     python analysis/cracked_lattice/flattenability_report.py <cracked.json> <out dir>
     python analysis/cracked_lattice/make_variants.py <cracked.json> <lattices dir>
-    python analysis/cracked_lattice/flattenability_slimed.py <lattices dir> <run dir> ...
-    python analysis/cracked_lattice/flattenability_slimed_figure.py <lattices dir> <out.png> --runs ... --sweep ...
+    python analysis/cracked_lattice/flattenability_slimed.py <run dir> ... [--lattices <dir>]
+    python analysis/cracked_lattice/flattenability_slimed_figure.py <out.png> --runs ... --sweep ... [--lattices <dir>]
+    python analysis/cracked_lattice/make_sample.py <cracked.json> <sample dir>
+    python analysis/cracked_lattice/flattenability_sample_figure.py <sample dir> <out.png> [--sweep ...] [--table <csv>]
+    python analysis/cracked_lattice/flattenability_diagnostics.py <run dir> ...
 ```
+
+A run names its lattice folder in `input.params`; `--lattices` supplies the folder for runs copied
+from another machine. `make_sample.py` writes the lattices, the run folders and `manifest.csv`; the
+runs are started by hand (26 of them took 1.5 h, nine at a time on single threads). The table of
+12.5 is `analysis/cracked_lattice/figures/flattenability/flattenability_sample.csv`.
 
 For a new defected lattice: a crack counts as a leaflet boundary only if it reaches the rim;
 `Psi ~ integral of d^4 / 11` over the footprint (edge 0.2 of a bond outside the outermost nodes)
-then gives the Gaussian part of `B_eff` to about 20 %, and the plate solve does the loops.
+then gives the Gaussian part of `B_eff` to about 20 %, and the plate solve does the loops. Against
+SLIMED that is an upper estimate for a lattice cracked to the rim: at every size sampled the runs
+keep about the curvature that bending and tension alone give (12.5).
 
 - The bonds are harmonic and do not break. With a rupture force the ligament result becomes a
   propagation criterion (the force on the last ligament grows as `a^3 / R0^2`); not done.
@@ -1172,7 +1314,10 @@ then gives the Gaussian part of `B_eff` to about 20 %, and the plate solve does 
 - The edge offset is one number fitted on one lattice of 5 nm bonds.
 - Not tried on the three-coordinated GagR50 lattices of section 11, whose bonds are not a
   triangulation: the network route works on any bond list, the plate route needs a footprint.
-- One seed per run, and no run of an intact or partial lattice above K = 100.
+- One seed per run; no cap larger than the 32 nm parent; the sample is at lFace 15 only, and the
+  lFace 20 sheet's tension is unmeasured until the sweep's runs end.
+- The model gives a rim-cracked lattice one curvature. A version with a curvature per leaflet and
+  a tilt between leaflets is the next step if the 0.05 to 0.11 gap of 12.5 matters.
 
 ## 6f. The 1 s runs (finished 2026-11-07 and 2026-11-08)
 

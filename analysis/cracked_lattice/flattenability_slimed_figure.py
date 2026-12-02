@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """The SLIMED cross-check of the flattenability model in one figure.
 
-    python flattenability_slimed_figure.py <lattices dir> <out.png>
+    python flattenability_slimed_figure.py <out.png>
         --runs <run dir> ... [--from-us 1500]          # the local lFace 15 runs
         --sweep <run dir> ... [--sweep-from-us 10000]  # the lFace 20 lattice-sweep runs
+        [--lattices <dir>]                             # lattice folders of runs copied from elsewhere
 
-Left: the curvature the lattice keeps on the membrane, c / c0 = R0 / R_fit, measured (tail
+Left: the curvature the lattice keeps on the membrane, c / c0 (Pratt sphere fit), measured (tail
 mean and standard deviation over frames) against the model of flattenability_slimed.py,
 which uses the lattice file, the stiffnesses and the membrane's kc only.  Right: the opening
 of the crack, measured against the free opening of the flattened bond network scaled by
@@ -31,16 +32,15 @@ def k_label(k):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("lattices")
     p.add_argument("output")
+    p.add_argument("--lattices", default=None)
     p.add_argument("--runs", nargs="*", default=[])
     p.add_argument("--from-us", type=float, default=1500.0)
     p.add_argument("--sweep", nargs="*", default=[])
     p.add_argument("--sweep-from-us", type=float, default=10000.0)
     a = p.parse_args()
-    ctx = S.context(a.lattices)
-    recs = [dict(S.record(r, ctx, a.from_us), marker="o") for r in a.runs]
-    recs += [dict(S.record(r, ctx, a.sweep_from_us), marker="s") for r in a.sweep]
+    recs = [dict(S.record(r, a.from_us, a.lattices), marker="o") for r in a.runs]
+    recs += [dict(S.record(r, a.sweep_from_us, a.lattices), marker="s") for r in a.sweep]
 
     import matplotlib
     matplotlib.use("Agg")
@@ -71,7 +71,7 @@ def main():
         ax.annotate(text.get((r["variant"], r["marker"], r["K"]), k_label(r["K"])), (r["x_model"], r["kept"]), xytext=off, textcoords="offset points", fontsize=9, color=INK)
     ax.set_xlim(0.2, 1.04); ax.set_ylim(0.2, 1.04)
     ax.set_xlabel(r"model  $c/c_0$   (lattice file, $K$ and membrane $k_c$ only; nothing fitted)")
-    ax.set_ylabel(r"measured  $c/c_0 = R_0/R_{fit}$")
+    ax.set_ylabel(r"measured  $c/c_0$  (sphere fit, time average)")
     ax.set_title("Curvature the lattice keeps on the membrane", fontsize=11, loc="left", color=INK)
 
     # ---- right: crack opening
@@ -86,7 +86,7 @@ def main():
                     ecolor=c, elinewidth=1.4, capsize=3, zorder=3)
         bx.plot(r["gap_expected"][1], m[4], r["marker"], ms=8.5, mfc=SURFACE, mec=c, mew=2.0, zorder=3)
     # one label per run, beside its "widest" marker (the two K 100 runs sit close: label them apart)
-    place = {("o", 100.0): (10, -3, "K 100, lFace 15"), ("s", 100.0): (-92, 6, "K 100, lFace 20"),
+    place = {("o", 100.0): (-98, 9, "K 100, lFace 15"), ("s", 100.0): (-100, -3, "K 100, lFace 20"),
              ("s", 1000.0): (10, -4, "K 1000"), ("s", 10000.0): (10, -6, r"K 10$^4$")}
     for r in cr:
         dx, dy, text = place.get((r["marker"], r["K"]), (10, -4, k_label(r["K"])))
