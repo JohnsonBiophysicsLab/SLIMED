@@ -1002,12 +1002,14 @@ set of broken bonds:
 
 - **network**: the bonds as central springs of constant `k` with the curved lattice's lengths as
   rest lengths, minimised with every node on a sphere of curvature `c` (`c = 0` is the plane).
-  `Psi_net = 2 R0^4 E / Y`, with `Y = 1.29 k` and Poisson ratio 0.31 measured on the same network
-  (dilation and shear of its interior; a regular triangular lattice has `1.155 k`, 1/3).
+  `Psi_net = 2 R0^4 E / Y`, with `Y = 1.19 k` and Poisson ratio 0.32 computed on the same network
+  (dilation and shear of its interior; a regular triangular lattice has `1.155 k`, 1/3, which the
+  same procedure returns to four digits).
 - **plate**: the equation above on a 0.25 nm grid over the union of the triangles that kept all
   three bonds, in the geodesic polar chart of the cap. The embedded clamped edge has an O(h)
   error, removed by extrapolating from the 0.5 and 0.25 nm grids; the exact disc and annulus are
-  then reproduced within 1 %.
+  then reproduced within 1 %. The footprint is drawn on a 0.125 nm grid and sampled, so that both
+  grids see the same shape.
 - **estimators**: the largest inscribed circle (Yue's rule), and the `d^4` integral.
 
 The lattice: 156 monomers on a 50 nm sphere, rim at 32.35 nm of arc from the apex, cap area
@@ -1019,63 +1021,77 @@ holds: `2 E / Y (c0^2 - c^2)^2` falls by 8 % from `c -> c0` to the plane, and by
 (three starts agree to 12 digits).
 
 **The lattice's mechanical edge is not on its outermost nodes.** With the plate's edge drawn
-through the outermost bonded nodes the plate is too soft against the network, by 1.33 (intact) to
-2.0 (six radial cuts). A boundary row of bonds stands for material on both of its sides; moving the
-plate's edge 1.0 nm outward (0.2 of a bond, `EDGE_OFFSET`) brings six test patterns to within 3 to
-14 %. The offset is calibrated on this lattice, not derived, and everything below uses it. A
+through the outermost bonded nodes the plate is too soft against the network, by 1.44 (intact) to
+2.5 (the longest internal slit; 2.2 for six radial cuts). A boundary row of bonds stands for
+material on both of its sides; moving the plate's edge 1.4 nm outward (0.27 of a bond,
+`EDGE_OFFSET`) brings network / plate to between 0.87 and 1.14 on the 22 patterns the plate can
+represent (geometric mean 1.04). It is the largest offset that works: at 1.5 nm the narrowest
+crack gaps close in the footprint. The offset is calibrated on this lattice,
+not derived, and everything below uses it. A
 regular triangular lattice cut to a disc of the same size converges to the continuum value from
 below as its spacing is refined (0.76, 0.91, 0.95 of `pi Y a^6 / 384 R0^4` at 5, 2.5, 1.25 nm).
+
+**Corrected 2026-12-03.** The first version of this section had `Y = 1.29 k` and an offset of
+1.0 nm. Two errors, both mine. The modulus counted the bonds on the edge of its measured region in
+full, although half of each lies outside it; on a regular triangular lattice the same code gave
+`1.256 k` where the exact value is `1.155 k`, and with each such bond counted by half it returns
+`1.155 k`. And the footprint was grown by the offset on each of the solver's two grids separately,
+which rounds the offset differently on the two, so that the extrapolated result jumped by 5 to
+10 % between offsets 0.05 nm apart; it is now grown once on a finer grid. With the right `Y` the
+network's `Psi` is 8.5 % larger than stated before, and with the old offset the network was 12 to
+37 % above the plate. The network energies `E / k`, every ratio to the intact network, and the whole of 12.4
+and 12.5 use neither `Y` nor the plate and are unchanged.
 
 Twenty-three crack patterns on the same lattice (`flattenability_report.py`; network relative to
 the intact network, plate and estimators relative to the intact plate, `net / plate` absolute):
 
 | pattern | broken bonds | largest width (nm) | network | plate | net / plate | `d^4 / 11` | one disc |
 |---|---|---|---|---|---|---|---|
-| intact | 0 | 66 | 1.000 | 1.000 | 1.11 | 1.158 | 0.963 |
-| **the attached crack, to the rim** | 16 | 40 | 0.198 | 0.199 | 1.10 | 0.176 | 0.047 |
-| 1 radial cut from r = 6 nm to the rim | 11 | 40 | 0.263 | 0.283 | 1.03 | 0.239 | 0.050 |
-| 2 such cuts | 24 | 33 | 0.096 | 0.100 | 1.06 | 0.087 | 0.016 |
-| 3 | 33 | 29 | 0.050 | 0.050 | 1.12 | 0.046 | 0.008 |
-| 4 | 47 | 26 | 0.024 | 0.024 | 1.08 | 0.022 | 0.004 |
-| 6 | 68 | 20 | 0.007 | 0.008 | 1.03 | 0.007 | 0.001 |
-| 1 radial cut from the centre to the rim | 14 | 34 | 0.168 | 0.173 | 1.08 | 0.145 | 0.018 |
-| chord through the centre (two halves) | 29 | 32 | 0.093 | 0.090 | 1.14 | 0.079 | 0.014 |
-| chord at x = 12 nm | 24 | 43 | 0.249 | 0.239 | 1.16 | 0.220 | 0.074 |
+| intact | 0 | 67 | 1.000 | 1.000 | 1.12 | 1.166 | 0.968 |
+| **the attached crack, to the rim** | 16 | 41 | 0.198 | 0.208 | 1.06 | 0.186 | 0.049 |
+| 1 radial cut from r = 6 nm to the rim | 11 | 41 | 0.263 | 0.305 | 0.96 | 0.257 | 0.055 |
+| 2 such cuts | 24 | 34 | 0.096 | 0.108 | 0.99 | 0.097 | 0.018 |
+| 3 | 33 | 30 | 0.050 | 0.055 | 1.02 | 0.051 | 0.009 |
+| 4 | 47 | 27 | 0.024 | 0.028 | 0.96 | 0.026 | 0.004 |
+| 6 | 68 | 21 | 0.007 | 0.009 | 0.87 | 0.009 | 0.001 |
+| 1 radial cut from the centre to the rim | 14 | 35 | 0.168 | 0.185 | 1.01 | 0.158 | 0.019 |
+| chord through the centre (two halves) | 29 | 33 | 0.093 | 0.096 | 1.08 | 0.086 | 0.015 |
+| chord at x = 12 nm | 24 | 44 | 0.249 | 0.248 | 1.12 | 0.229 | 0.078 |
 
 ![Distance to the nearest free edge with the backbone, the flattened bond network, and the model against the network](figures/lattice_flattenability_model.png)
 
-- The plate analogue follows the network over two decades; the network is 3 to 16 % above it
-  everywhere.
+- The plate analogue follows the network over two decades: network / plate runs from 0.87 (six
+  radial cuts) to 1.12 (intact, chord at x = 12 nm).
 - The `d^4` integral is within 17 % of the plate on all ten patterns and needs no backbone.
 - **Yue's rule** has the right variable: the rigidity per unit area follows the fourth power of
   the largest inscribed width (bottom right panel). As a total, one disc of that width is 4 times
-  too low for the attached lattice (0.047 against 0.199), because the leaflet that wraps around the
+  too low for the attached lattice (0.049 against 0.208), because the leaflet that wraps around the
   crack tip has several times the area of its inscribed disc; with the leaflet's area,
-  `A W^4 / 3072`, it is 0.125, and the remaining factor 1.6 is the shape factor of 12.1.
+  `A W^4 / 3072`, it is 0.132, and the remaining factor 1.6 is the shape factor of 12.1.
 
 ### 12.3 Loops: a crack that stops short of the rim
 
 | pattern | broken bonds | network | plate, hole floating | plate, hole cut through |
 |---|---|---|---|---|
-| the attached crack, to the rim | 16 | 0.198 | 0.199 | 0.199 |
-| the same with 1 rim bond healed | 15 | 0.696 | (not seen) | 0.199 |
-| 2 healed | 14 | 0.730 | 0.745 | 0.199 |
-| 3 healed (the crack before it was extended) | 13 | 0.731 | 0.754 | 0.199 |
-| 5 | 11 | 0.744 | 0.780 | 0.200 |
-| 8 | 8 | 0.864 | 0.874 | 0.209 |
-| 12 | 4 | 0.953 | 0.957 | 0.238 |
-| internal slit through the centre, half-length 8 nm | 8 | 0.891 | 0.885 | 0.124 |
-| half-length 16 nm | 15 | 0.636 | 0.650 | 0.090 |
-| half-length 24 nm | 24 | 0.214 | 0.225 | 0.082 |
-| ring crack at r = 17 nm, 1 ligament of 0.5 rad | 41 | 0.373 | 0.328 | 0.016 |
-| 2 ligaments of 0.5 rad | 39 | 0.465 | 0.436 | 0.016 |
-| 4 ligaments of 0.4 rad | 34 | 0.672 | 0.664 | 0.016 |
-| 4 ligaments of 0.8 rad | 20 | 0.861 | 0.862 | 0.016 |
+| the attached crack, to the rim | 16 | 0.198 | 0.208 | 0.208 |
+| the same with 1 rim bond healed | 15 | 0.696 | (not seen) | 0.208 |
+| 2 healed | 14 | 0.730 | 0.768 | 0.208 |
+| 3 healed (the crack before it was extended) | 13 | 0.731 | 0.772 | 0.208 |
+| 5 | 11 | 0.744 | 0.804 | 0.209 |
+| 8 | 8 | 0.864 | 0.894 | 0.219 |
+| 12 | 4 | 0.953 | 0.970 | 0.255 |
+| internal slit through the centre, half-length 8 nm | 8 | 0.891 | 0.903 | 0.136 |
+| half-length 16 nm | 15 | 0.636 | 0.691 | 0.099 |
+| half-length 24 nm | 24 | 0.214 | 0.259 | 0.090 |
+| ring crack at r = 17 nm, 1 ligament of 0.5 rad | 41 | 0.373 | 0.364 | 0.018 |
+| 2 ligaments of 0.5 rad | 39 | 0.465 | 0.471 | 0.019 |
+| 4 ligaments of 0.4 rad | 34 | 0.672 | 0.705 | 0.019 |
+| 4 ligaments of 0.8 rad | 20 | 0.861 | 0.893 | 0.029 |
 
 - **The last bond at the rim carries almost the whole effect.** One bond across the mouth of the
   crack takes the cap from 0.20 to 0.70 of intact. The leaflet picture therefore applies to cracks
   that reach the rim and to no others: treating a closed loop as cut through is wrong by a factor
-  of 3 to 50 here.
+  of 2.4 to 35 here.
 - **Why so little holds it.** Flattened with the crack open, the two flanks part by 14.3 nm at the
   rim (`pi a^3 / 3 R0^2 = 14.2 nm`: the circumference a sphere lacks against a plane), 5.7 nm on
   average over the 16 broken bonds. Closing that gap costs `E / k = 1.2 nm^2`, a stiffness of
@@ -1088,10 +1104,11 @@ the intact network, plate and estimators relative to the intact plate, `net / pl
   bending of narrow ligaments is the known soft mode of cut sheets (Isobe and Okumura, Sci. Rep.
   6, 24758 (2016)); here the ligaments are one to three bonds and act as ties.
 - **An internal slit of half-length `l`** is milder than a hole of radius `l`:
-  `(1 - l^2 / a^2)^3` gives 0.84 / 0.46 / 0.11 against 0.89 / 0.65 / 0.23 from the plate. The hole
+  `(1 - l^2 / a^2)^3` gives 0.84 / 0.47 / 0.12 against 0.90 / 0.69 / 0.26 from the plate. The hole
   is a safe lower bound and a factor 2 off for the longest slit.
 - The plate does not see a one-bond ligament (no triangle survives across the gap); the network
-  does. A hub held by one ligament is the worst case for the plate: the network is 26 % above it.
+  does. A hub held by one ligament is the case where the network is furthest above the plate, by
+  14 %.
 
 ### 12.4 Against SLIMED
 
@@ -1107,7 +1124,7 @@ rigidity, and its `sigma` terms the stretching. For the comparison the model tak
 ```
 
 and minimises `E(c) + 2 kc A c^2` over `c`. Nothing is fitted. `B = 0.433 K_theta` is my estimate
-from the bond geometry of section 3, not a measurement of the code's energy; the in-plane stiffness
+from the bond geometry of section 3 (derived in 12.7), not a measurement of the code's energy; the in-plane stiffness
 the `theta` terms add to `Y`, the `omega` term and the frame tension are left out. With all four
 stiffnesses equal to `K`, `B_eff` is 4.27 `K` intact, 3.24 `K` with the 3-bond ligament and 1.19 `K`
 cracked (pN nm per pN/nm): the cracked cap needs 3.6 times the stiffness of the intact one to hold
@@ -1262,7 +1279,8 @@ Where the model is off, and what I checked:
   24 nm, 0.04 or less at 32 nm. Read as one number, the intact caps at
   K >= 100 want `B` of 0.7 to 1.0 `K_theta` at every size, the caps cracked to the rim 0.2 to 0.5,
   against the 0.433 used. I have not separated the candidates for the intact caps: the in-plane
-  stiffness of the `theta` terms, and the edge offset, which weighs more on a small cap.
+  stiffness of the `theta` terms, and the edge offset, which weighs more on a small cap. (12.7
+  measures the first: it accounts for about half of the intact caps' excess.)
 - **A cap cracked to the rim is flatter than the model on the 28 and 32 nm caps**, by 0.05 to 0.11
   after the tension, and sits at the bending-and-tension value at every size: in these runs the
   rim crack removes nearly all of the stretching rigidity, where the network keeps 7 to 27 % of
@@ -1302,22 +1320,93 @@ runs are started by hand (26 of them took 1.5 h, nine at a time on single thread
 12.5 is `analysis/cracked_lattice/figures/flattenability/flattenability_sample.csv`.
 
 For a new defected lattice: a crack counts as a leaflet boundary only if it reaches the rim;
-`Psi ~ integral of d^4 / 11` over the footprint (edge 0.2 of a bond outside the outermost nodes)
-then gives the Gaussian part of `B_eff` to about 20 %, and the plate solve does the loops. Against
+`Psi ~ integral of d^4 / 11` over the footprint (edge 1.4 nm, 0.27 of a bond, outside the
+outermost nodes) then gives the Gaussian part of `B_eff` to about 20 %, and the plate solve does
+the loops. Against
 SLIMED that is an upper estimate for a lattice cracked to the rim: at every size sampled the runs
 keep about the curvature that bending and tension alone give (12.5).
 
 - The bonds are harmonic and do not break. With a rupture force the ligament result becomes a
   propagation criterion (the force on the last ligament grows as `a^3 / R0^2`); not done.
-- `B` and the `theta` contribution to `Y` should be measured from the code's energy on an imposed
-  curvature instead of estimated; the gap in `E_lattice` is probably there.
-- The edge offset is one number fitted on one lattice of 5 nm bonds.
+- `B` has not been measured from the code's energy on an imposed curvature; 12.7 derives it and
+  measures the `theta` contribution to `Y`, which the model still leaves out.
+- The edge offset is one number fitted on one lattice of 5 nm bonds, and it is limited by the
+  width of the crack gaps, not by the fit (12.2).
 - Not tried on the three-coordinated GagR50 lattices of section 11, whose bonds are not a
   triangulation: the network route works on any bond list, the plate route needs a footprint.
 - One seed per run; no cap larger than the 32 nm parent; the sample is at lFace 15 only, and the
   lFace 20 sheet's tension is unmeasured until the sweep's runs end.
 - The model gives a rim-cracked lattice one curvature. A version with a curvature per leaflet and
   a tilt between leaflets is the next step if the 0.05 to 0.11 gap of 12.5 matters.
+
+### 12.7 Where `Y` and `B` come from (2026-12-03)
+
+Derivations and checks are in `docs/lattice_flattenability_theory.pdf`, appendices A and B;
+`analysis/cracked_lattice/lattice_moduli_check.py <lattice folder>` prints every number below.
+
+**`Y` is computed on the bond list, as central springs of constant `k = K_sigma`.** The nodes are
+laid flat in the chart; those beyond 0.72 of the rim radius (78 of 156) are displaced by a uniform
+strain and the inner 78 relaxed (one linear solve); the energy of the 124 triangles made of inner
+nodes, each bond on their outline counted by half, over their area (1428 nm^2) is `2 K2D eps^2` for
+a dilation and `2 mu eps^2` for a pure shear:
+
+```text
+    K2D = 0.870 k    mu = 0.451 k    Y = 4 K2D mu / (K2D + mu) = 1.19 k    nu = 0.32
+    regular triangular lattice, same procedure:  0.8660, 0.4330, 1.1547, 0.3333  (exact: sqrt3/2, sqrt3/4, 2/sqrt3, 1/3)
+```
+
+`Y` is 1.17 to 1.20 `k` for a measured region of 0.5 to 0.85 of the rim radius, and the two shear
+orientations differ by 5 %. The model of 12.4 does not use `Y`: it takes `K_sigma E / k` from the
+network directly. `Y` only converts that energy to `Psi`, and a continuum `Psi` to an energy.
+
+**`B` is derived, not computed.** Two bonded subunits on a sphere of curvature `c`, a distance `l`
+apart, with their frames following the normal: the chord dips `l c / 2` below each tangent plane,
+the interfaces were set on the chord at `c0`, so each arm is `l (c0 - c) / 2` off the chord, both
+to the same side, and both `theta` change by exactly that (checked from the definition of `theta`
+to six digits). `omega` does not change; `sigma` changes by 0.0065 nm at full flattening. So
+
+```text
+    E_bond = K_theta l^2 (c - c0)^2 / 4,      B = K_theta sum(l^2) / (8 A)
+    regular triangular lattice   sqrt3 / 4 = 0.433 K_theta      (used in 12.4 and 12.5)
+    this lattice, 429 bonds      0.467 K_theta                  (bulk, without the rim's excess: 0.455)
+```
+
+For a general change of the curvature tensor the same sum gives a bending modulus
+`3 sqrt3 / 8 K_theta` and a Gaussian modulus `-sqrt3 / 4 K_theta`; `B` is the first plus half the
+second, the rigidity against a change that stays spherical.
+
+**What `Y` leaves out, measured.** `theta` also resists a bond turning within the surface against
+its subunits. The line between the two interfaces is shorter than the bond (`sigma0 = l - 2 d`,
+2.2 nm with the interface distance `d = 1.5 nm`), so it turns by `l / sigma0` times the bond's
+angle, and on a regular lattice
+
+```text
+    mu = sqrt3/4 K_sigma + sqrt3/2 K_theta / sigma0^2,     K2D unchanged
+```
+
+A plane model of the lattice as rigid subunits with a position and a rotation, with the `sigma`
+and `theta` terms of section 3 and the strains above, reproduces that on the regular lattice
+(0.6123 against 0.6119) and gives for this one, with `K_theta` and `K_sigma` the same number,
+
+```text
+    K2D = 0.883 K    mu = 0.633 K    Y = 1.47 K    nu = 0.17        (24 % above the spring network)
+```
+
+It depends on `K_theta / K_sigma sigma0^2`, so on the interface distance. Put into the model of
+12.5 as a factor 1.24 on the stretching term (the flattening energy of a sheet with free edges is
+proportional to `Y`), and with `B` from the bond list:
+
+| model | rms over the 29 runs | intact (10) | closed cracks (7) | cracks to the rim (12) |
+|---|---|---|---|---|
+| as in 12.5 | 0.063 | +0.056 | +0.022 | -0.055 |
+| `B = 0.467 K_theta` | 0.064 | +0.047 | +0.016 | -0.069 |
+| stretching x 1.24 | 0.061 | +0.028 | -0.020 | -0.066 |
+| both | 0.066 | +0.020 | -0.025 | -0.079 |
+
+(measured minus model, mean per group). The in-plane `theta` stiffness accounts for half of what
+the intact caps keep above the model and does nothing for the caps cracked to the rim, which move
+further below. The overall rms does not improve, so the figures and tables of 12.4 and 12.5 are
+left as they are.
 
 ## 6f. The 1 s runs (finished 2026-11-07 and 2026-11-08)
 

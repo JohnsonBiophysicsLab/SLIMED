@@ -1,0 +1,576 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black]{hyperref}
+
+\newcommand{\kept}{x}
+\newcommand{\eflat}{e_{\mathrm{flat}}}
+\newcommand{\nm}{\,\mathrm{nm}}
+\newcommand{\pN}{\,\mathrm{pN}}
+\newcommand{\pNnm}{\,\mathrm{pN\,nm}}
+\newcommand{\pNpernm}{\,\mathrm{pN/nm}}
+
+\title{Flattenability of a defected protein lattice:\\ definitions and model}
+\author{}
+\date{3 December 2026}
+
+\begin{document}
+\maketitle
+
+\noindent
+These notes define the quantities on the axes of the flattenability figures
+(the curvature kept $c/c_0$, the lattice height, the network flattening energy) and the model
+the simulations are compared with. The numbers are those of the 156-monomer cap of
+\texttt{docs/protein\_assembly.md}, section~12; the scripts are in
+\texttt{analysis/cracked\_lattice/}.
+
+\section{Curvature kept, \texorpdfstring{$c/c_0$}{c/c0}}
+
+The lattice is designed on a sphere of radius $R_0$. Its \emph{designed curvature} is
+\begin{equation}
+  c_0 = \frac{1}{R_0}, \qquad R_0 = 50\nm ,\quad c_0 = 0.02\nm^{-1}.
+\end{equation}
+Bound to the membrane, the lattice is partly flattened. Its \emph{curvature} $c$ is the
+curvature $1/R$ of the sphere fitted through the positions of its monomers in one frame of
+the trajectory, with a sign: $c>0$ when the lattice curves the way it was designed to, $c<0$
+when it curves the other way. The fit is Pratt's algebraic sphere fit, which, unlike the plain
+least-squares fit, is not biased towards small spheres on a shallow, rough cap. The
+\emph{curvature kept} is the time average
+\begin{equation}
+  \kept \;=\; \frac{c}{c_0} \;=\; R_0\,\langle c \rangle_t ,
+\end{equation}
+taken over the frames after $1.5$~ms of a $6$~ms run. $\kept = 1$ is a lattice that holds its
+designed shape, $\kept = 0$ one that lies flat. The curvature is averaged, not the radius,
+because the radius diverges on a flat lattice.
+
+\paragraph{Lattice height.} For a cap of arc radius $s$ (the distance from the apex to the
+rim, measured along the surface; $s = 32.35\nm$ here) the height of the fitted cap is
+\begin{equation}
+  h(c) = \frac{1-\cos(s\,c)}{c}, \qquad
+  h(c_0) = R_0\left[1-\cos\frac{s}{R_0}\right] = 10.1\nm ,
+  \label{eq:height}
+\end{equation}
+so that $h \to s^2 c/2$ for a shallow cap and $h = 0$ for a flat one. It carries the same
+information as $\kept$ for one cap size; $\kept$ is the quantity to compare caps of
+different size.
+
+\section{Network flattening energy}
+
+A piece of a sphere cannot be laid flat without stretching: its Gaussian curvature
+$c_0^2$ has to be removed, and that changes lengths within the surface. The \emph{network
+flattening energy} is the least stretching energy the lattice's own bond network needs for
+that.
+
+Take the bonds $\langle ij\rangle$ of the lattice as central springs with one spring
+constant $k$ and with rest lengths $\ell^0_{ij}$ equal to the bond lengths of the designed,
+curved lattice. Constrain every node to a sphere of curvature $c$ and relax the nodes within
+that surface:
+\begin{equation}
+  e(c) \;=\; \min_{\{\mathbf r_i\}\,\in\,\text{sphere of curvature } c}\;
+  \frac12 \sum_{\langle ij\rangle}\bigl(\,|\mathbf r_i-\mathbf r_j| - \ell^0_{ij}\bigr)^2 .
+  \label{eq:network}
+\end{equation}
+This is an energy per unit spring constant, with the unit of an area ($\mathrm{nm}^2$); the
+energy of a network of spring constant $k$ is $k\,e(c)$. By construction $e(c_0)=0$. The
+network flattening energy is its value on the plane,
+\begin{equation}
+  \eflat \;\equiv\; e(0).
+\end{equation}
+A broken bond is left out of the sum in \eqref{eq:network}, and that is the only way a crack
+enters. The horizontal axis ``network flattening energy / intact'' is
+$\eflat/\eflat^{\,\mathrm{intact}}$, the value for the lattice with its defects relative
+to the same lattice with every bond present (table~\ref{tab:lattices}).
+
+Between the designed curvature and the plane the network follows
+\begin{equation}
+  e(c) \;\simeq\; \eflat\,\bigl(1-\kept^2\bigr)^2 , \qquad \kept = c/c_0 ,
+  \label{eq:quartic}
+\end{equation}
+within $8\,\%$ on the 156-monomer cap. The form is the continuum one of the next section:
+the strain is set by the Gaussian curvature that has to be removed, $c_0^2-c^2$, and the
+energy is quadratic in the strain.
+
+\section{Continuum meaning: the Gaussian-curvature rigidity}
+
+For a thin elastic sheet of two-dimensional Young modulus $Y$, bending rigidity $B$, area $A$
+and natural curvature $c_0$, forced to the curvature $c$,
+\begin{equation}
+  E_{\mathrm{lattice}}(c) \;=\; \underbrace{2BA\,(c-c_0)^2}_{\text{bending}}
+  \;+\; \underbrace{\frac{Y}{2}\,\bigl(c_0^2-c^2\bigr)^2\,\Psi}_{\text{stretching}} .
+  \label{eq:continuum}
+\end{equation}
+The bending term is local and loses only the bonds a crack removes. The whole effect of the
+shape of the lattice and of its cracks is in $\Psi$ (unit $\mathrm{nm}^6$), which depends on
+the footprint alone. The Airy stress function of a sheet whose rest metric has Gaussian
+curvature $K_G$ and which is flattened obeys $\nabla^4\chi = -Y K_G$ with
+$\chi=\partial_n\chi=0$ on a free edge \cite{li2018,mitchell2017}. That is the equation of a
+clamped plate under a uniform load, so
+\begin{equation}
+  \Psi = \int_{\text{footprint}} \psi \,\mathrm dA, \qquad \nabla^4\psi = 1 ,
+\end{equation}
+with the boundary conditions
+\begin{align}
+  \psi = \partial_n\psi = 0 \quad & \text{on the rim and on every crack that reaches the rim,}\\
+  \psi = a + \mathbf b\cdot\mathbf r \quad & \text{on a crack or hole that does not
+  (a rigid plug, free to lift and to tilt).}
+\end{align}
+Closed forms:
+\begin{equation}
+  \Psi_{\text{disc, radius } a} = \frac{\pi a^6}{192}, \qquad
+  \Psi_{\text{strip, width } w} = \frac{w^5}{720}\ \text{per unit length},
+\end{equation}
+the first being the known flattening energy $\pi Y a^6/384R_0^4$ of a spherical cap
+\cite{grason2016,kohler2016}. Per unit area a disc of diameter $W$ has $\Psi/A = W^4/3072$
+and a long strip of width $W$ has $W^4/720$: the stretching rigidity of a piece of lattice
+grows as the fourth power of its width.
+
+Two consequences for cracks follow from the boundary conditions.
+\begin{itemize}
+  \item A crack that reaches the rim is a new free edge. It cuts the footprint into narrower
+        leaflets, and $\Psi$ falls roughly as (leaflet width)$^4$.
+  \item A crack that stops inside the lattice encloses nothing that can open. It acts as a
+        rigid plug and lowers $\Psi$ only a little. One bond left across the mouth of a
+        crack at the rim is enough to put the lattice in this class.
+\end{itemize}
+The network of \eqref{eq:network} and the continuum are the same statement,
+\begin{equation}
+  k\,\eflat \;=\; \frac{Y}{2}\,c_0^4\,\Psi ,
+\end{equation}
+with $Y = 1.19\,k$ computed on this network (appendix~\ref{app:Y}; a regular triangular
+network has $2k/\sqrt3 = 1.155\,k$). The network value $k\,\eflat$ is used in what follows,
+and $Y$ does not enter it. With the plate's edge set $1.4\nm$ outside the outermost nodes,
+the ratio of the network's $\Psi$ to the plate's is between $0.87$ and $1.14$ on 22 of 23
+crack patterns; the exception is a crack held shut by a single bond, which the plate cannot
+represent.
+
+\section{The lattice on the membrane}
+
+The lattice in the simulation has bond-stretching terms of stiffness $K_\sigma$
+(pN/nm) and angular terms of stiffness $K_\theta$ (pN\,nm); the runs set both to the same
+number $K$. The model gives the lattice one curvature $c = \kept c_0$ and takes four
+contributions to the energy.
+
+\paragraph{Lattice stretching.} The network result with $k = K_\sigma$ and the form
+\eqref{eq:quartic}: $K_\sigma\,\eflat\,(1-\kept^2)^2$.
+
+\paragraph{Lattice bending.} The angular terms give the lattice a bending rigidity $B$.
+A bond of length $\ell$ lying in a surface whose normal curvature changes by $\delta c$ has
+both of its angles turned by $\ell\,\delta c/2$ and stores $K_\theta(\ell\,\delta c)^2/4$.
+A triangular lattice has $2\sqrt3/\ell^2$ bonds per unit area, so the energy per area is
+$(\sqrt3/2)K_\theta\,\delta c^2 \equiv 2B\,\delta c^2$ and
+\begin{equation}
+  B = \frac{\sqrt3}{4}\,K_\theta = 0.433\,K_\theta .
+  \label{eq:B}
+\end{equation}
+The derivation is in appendix~\ref{app:B}. This is the value of a regular triangular
+lattice; the sum over the actual bonds gives $0.467\,K_\theta$.
+
+\paragraph{Membrane bending.} The membrane under the lattice follows it:
+$2\kappa A c^2$ with $\kappa$ the membrane's bending rigidity (Helfrich energy of a
+spherical cap of area $A$ with no spontaneous curvature).
+
+\paragraph{Frame tension.} A cap of area $A$ and curvature $c$ has more area than the flat
+disc under it, exactly by
+\begin{equation}
+  \Delta A(\kept) \;=\; \frac{A^2c^2}{4\pi} \;=\; \frac{A^2c_0^2}{4\pi}\,\kept^2 ,
+\end{equation}
+and pulling that area in costs work against the tension $\sigma$ of the clamped sheet.
+The tension is measured in every run from the membrane's area energy
+$E_{\mathrm{area}} = u_s(A_m-A_{m,0})^2/2A_{m,0}$ as
+$\sigma=\sqrt{2u_sE_{\mathrm{area}}/A_{m,0}}$, and over the 29 runs on the same sheet it
+is linear in the excess area,
+\begin{equation}
+  \sigma = \sigma_0 + \sigma_1\,\Delta A, \qquad
+  \sigma_0 = 0.233\pNpernm,\quad \sigma_1 = 3.67\times10^{-4}\pN\nm^{-3}.
+  \label{eq:tension}
+\end{equation}
+The work is $\int\sigma\,\mathrm d(\Delta A) = \sigma_0\Delta A + \tfrac12\sigma_1\Delta A^2$.
+The two numbers describe the membrane sheet (300~nm, clamped, mesh size 15~nm); no property
+of the lattice is fitted to the curvature.
+
+\paragraph{The model.} Altogether, as a function of the curvature kept,
+\begin{equation}
+  \boxed{\;
+  E(\kept) = 2BAc_0^2\,(1-\kept)^2 \;+\; K_\sigma\,\eflat\,\bigl(1-\kept^2\bigr)^2
+  \;+\; 2\kappa Ac_0^2\,\kept^2 \;+\; \sigma_0\,\Delta A(\kept)
+  \;+\; \tfrac12\,\sigma_1\,\Delta A(\kept)^2 \;}
+  \label{eq:model}
+\end{equation}
+and the predicted curvature kept is its minimum,
+\begin{equation}
+  \kept^\ast = \arg\min_{0\le \kept\le 1} E(\kept).
+\end{equation}
+The first two terms pull the lattice to its designed curvature ($\kept=1$), the last three
+pull it flat ($\kept=0$). The ``theory'' lines of the figures are $\kept^\ast$, or
+$h(\kept^\ast c_0)$ from \eqref{eq:height} where the axis is a height. In the model a defect
+changes $\eflat$ and nothing else, which is why the crack states at one stiffness are compared
+with a single curve drawn against $\eflat$.
+
+\section{Derived quantities}
+
+\paragraph{Effective rigidity.} Close to the designed shape,
+$(1-\kept^2)^2 \simeq 4(1-\kept)^2$, and the two lattice terms combine into one bending term
+with
+\begin{equation}
+  B_{\mathrm{eff}} \;=\; B + \frac{2K_\sigma\,\eflat}{A c_0^2}
+  \;=\; B + \frac{Y c_0^2\,\Psi}{A} .
+  \label{eq:beff}
+\end{equation}
+This is the ``effective rigidity'' of a defected lattice: the bare bending rigidity plus a
+geometric part that the defects reduce. With $K_\sigma=K_\theta=K$ it is $4.27\,K$ for the
+intact cap and $1.19\,K$ for the cap cracked to the rim (table~\ref{tab:lattices}), so the
+cracked cap needs $3.6$ times the stiffness to hold the same curvature.
+
+\paragraph{Stiff-lattice limit.} Without tension and close to $\kept=1$, minimising
+$2B_{\mathrm{eff}}Ac_0^2(1-\kept)^2+2\kappa Ac_0^2\kept^2$ gives
+\begin{equation}
+  \kept^\ast \simeq \frac{B_{\mathrm{eff}}}{B_{\mathrm{eff}}+\kappa} ,
+\end{equation}
+the lattice and the membrane sharing the curvature in proportion to their rigidities. For
+the intact cap at $K=1000$ this gives $0.981$ against $0.980$ from the full minimisation
+without tension; at $K=100$ it gives $0.84$ against $0.79$, so it is a guide only for
+$\kept\gtrsim0.9$.
+
+\paragraph{Crack opening.} The flattened network also gives the distance $g_{\mathrm{flat}}$
+by which the two flanks of a crack part when the lattice is laid flat. At curvature kept
+$\kept$ the opening is
+\begin{equation}
+  g(\kept) = g_{\mathrm{flat}}\,\bigl(1-\kept^2\bigr),
+\end{equation}
+linear in the Gaussian curvature removed. For a radial crack in a cap of radius $a$ the
+opening at the rim is $g_{\mathrm{flat}}\simeq\pi a^3/3R_0^2$.
+
+\section{Numbers used}
+
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+quantity & symbol & value & source \\
+\midrule
+designed radius, curvature & $R_0$, $c_0$ & $50\nm$, $0.02\nm^{-1}$ & lattice file \\
+monomers, bonds (intact) & & 156, 429 & lattice file \\
+arc radius of the cap & $s$ & $32.35\nm$ & lattice file \\
+lattice area & $A$ & $3176\nm^2$ & lattice file \\
+membrane bending rigidity & $\kappa$ & $83.4\pNnm$ & run input \\
+membrane stretching modulus & $u_s$ & $250\pNpernm$ & run input \\
+area of the membrane sheet & $A_{m,0}$ & $93\,531\nm^2$ & initial mesh \\
+lattice stiffness & $K_\sigma=K_\theta=K$ & 30 to 1000 & run input \\
+frame tension & $\sigma_0$, $\sigma_1$ & eq.~\eqref{eq:tension} & measured in the runs \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+lattice & broken bonds & $\eflat$ ($\mathrm{nm}^2$) & $\eflat/\eflat^{\,\mathrm{intact}}$ & $B_{\mathrm{eff}}/K$ \\
+\midrule
+intact & 0 & 2.437 & 1.000 & 4.27 \\
+crack of half the length & 8 & 2.106 & 0.864 & 3.75 \\
+crack stops 3 bonds short of the rim & 13 & 1.781 & 0.731 & 3.24 \\
+crack with one bond left at the rim & 15 & 1.697 & 0.696 & 3.10 \\
+internal slit, half-length 16 nm & 15 & 1.551 & 0.636 & 2.87 \\
+\midrule
+crack through the rim & 16 & 0.481 & 0.198 & 1.19 \\
+two cracks through the rim & 29 & 0.180 & 0.074 & 0.72 \\
+three radial cuts through the rim & 33 & 0.123 & 0.050 & 0.63 \\
+\bottomrule
+\end{tabular}
+\caption{The eight crack states of the full cap. $B_{\mathrm{eff}}/K$ from
+\eqref{eq:beff} with $K_\sigma=K_\theta=K$, in $\mathrm{pN\,nm}$ per unit $K$. The first
+five lattices have no crack that reaches the rim, the last three do.}
+\label{tab:lattices}
+\end{table}
+
+\section{What the model leaves out}
+
+\begin{itemize}
+  \item One curvature for the whole lattice. In the simulations the pieces of a lattice
+        cracked to the rim tilt against each other and its flanks step out of plane; the
+        network of \eqref{eq:network} holds every node on one sphere.
+  \item Thermal fluctuations of the lattice.
+  \item The in-plane stiffness that the angular terms add: with it the Young modulus of
+        this lattice is $1.47\,K$ instead of $1.19\,K$ (appendix~\ref{app:Ytheta}).
+  \item $B$ is the regular-lattice value $0.433\,K_\theta$, $7\,\%$ below the sum over the
+        actual bonds, and it is derived from the geometry of a bond, not measured from the
+        code's energy on an imposed curvature (appendix~\ref{app:B}).
+  \item The tension \eqref{eq:tension} is that of one sheet at one mesh size.
+\end{itemize}
+Against the 29 simulations the root-mean-square difference between the measured and the
+predicted $c/c_0$ is $0.063$ ($0.096$ without the tension terms): intact lattices sit
+$0.06$ above the model on average, lattices cracked to the rim $0.055$ below.
+
+\appendix
+
+\section{How \texorpdfstring{$Y$}{Y} is calculated}
+\label{app:Y}
+
+\subsection{The bond energy and the spring network}
+
+In the simulation every monomer is a rigid subunit with a centre $\mathbf x_i$ and an
+orientation. For each bond the subunit carries one \emph{interface}, a point fixed in its
+frame at the distance $d$ from the centre along the bond ($d = 1.5\nm$ in the runs). The
+energy of a bond is
+\begin{equation}
+  E_{\mathrm{bond}} = \frac{K_\sigma}{2}\,(\sigma-\sigma_0)^2
+  + \frac{K_\theta}{2}\bigl[(\theta_1-\theta_1^0)^2+(\theta_2-\theta_2^0)^2\bigr]
+  + \frac{K_\omega}{2}\,(\omega-\omega_0)^2 ,
+  \label{eq:bond}
+\end{equation}
+with $\sigma$ the distance between the two interfaces, $\theta_1$ and $\theta_2$ the angle at
+each interface between the subunit's own centre and the partner's interface, and $\omega$ the
+dihedral angle of the two subunits' normals about the line of centres. The rest values are
+those of the designed lattice: the interfaces lie on the line of centres, so
+$\sigma_0 = \ell-2d$ and $\theta^0_{1,2}=\pi$.
+
+The model replaces this by a network of central springs between the centres, one per bond,
+with spring constant $k = K_\sigma$: when the subunits do not turn against the bond, a
+change of the distance between the centres is the same change of $\sigma$. The Young modulus
+$Y$ is that of this spring network. The angular terms are treated separately: their
+out-of-plane part is the bending rigidity $B$ (appendix~\ref{app:B}), their in-plane part
+is left out (section~\ref{app:Ytheta}).
+
+\subsection{The calculation}
+
+$Y$ is computed on the actual bond list (\texttt{flattenability.py},
+\texttt{network\_modulus}), not taken from a formula, because the bonds are not uniform
+($4.5$ to $8.2\nm$, mean $5.2\nm$).
+\begin{enumerate}
+  \item \emph{Flat reference.} The nodes are mapped to the plane by the geodesic polar chart
+        about the apex of the cap, positions $\mathbf q_i$, and this flat network is taken
+        as stress-free. Only the bond directions
+        $\mathbf t_{ij} = (\mathbf q_j-\mathbf q_i)/|\mathbf q_j-\mathbf q_i|$ enter.
+  \item \emph{Linear energy.} For small displacements $\mathbf u_i$ of the nodes,
+        \begin{equation}
+          E = \frac{k}{2}\sum_{\langle ij\rangle}
+              \bigl[(\mathbf u_j-\mathbf u_i)\cdot\mathbf t_{ij}\bigr]^2 .
+        \end{equation}
+  \item \emph{Imposed strain.} The nodes farther than $0.72\,s$ from the apex (78 of the 156)
+        are displaced affinely, $\mathbf u_i = \boldsymbol\varepsilon\,\mathbf q_i$; the 78
+        inner nodes are relaxed, which is one linear solve. Two strains are imposed:
+        \begin{equation}
+          \boldsymbol\varepsilon_{\mathrm{dil}} = \varepsilon_0
+          \begin{pmatrix}1&0\\0&1\end{pmatrix},\qquad
+          \boldsymbol\varepsilon_{\mathrm{sh}} = \varepsilon_0
+          \begin{pmatrix}1&0\\0&-1\end{pmatrix}.
+        \end{equation}
+  \item \emph{Energy density.} The energy is summed over the region made of the 124
+        triangles whose three nodes are inner nodes (area $1428\nm^2$) and divided by that
+        area. A bond on the edge of the region belongs to it by half, so each bond is
+        weighted by the number of the region's triangles it borders, divided by two
+        (201 bonds, 186 after weighting).
+  \item \emph{Moduli.} For an isotropic sheet with area modulus $K_{2\mathrm D}$ and shear
+        modulus $\mu$ the energy densities are $w_{\mathrm{dil}} = 2K_{2\mathrm D}\varepsilon_0^2$
+        and $w_{\mathrm{sh}} = 2\mu\,\varepsilon_0^2$, and
+        \begin{equation}
+          Y = \frac{4K_{2\mathrm D}\,\mu}{K_{2\mathrm D}+\mu},\qquad
+          \nu = \frac{K_{2\mathrm D}-\mu}{K_{2\mathrm D}+\mu}.
+        \end{equation}
+\end{enumerate}
+The result is
+\begin{equation}
+  K_{2\mathrm D} = 0.870\,k,\quad \mu = 0.451\,k,\quad Y = 1.19\,k,\quad \nu = 0.32 .
+\end{equation}
+The shear modulus for the other orientation of the shear ($\varepsilon_{xy}$) is $0.428\,k$,
+so the network is isotropic within $5\,\%$. With the inner region bounded at $0.5$, $0.6$ and
+$0.85$ of $s$ instead of $0.72$, $Y$ is $1.20$, $1.18$ and $1.17\,k$.
+
+\subsection{Check: the regular triangular lattice}
+
+For a regular triangular lattice of spacing $\ell$ there are $2\sqrt3/\ell^2$ bonds per unit
+area in three directions $60^\circ$ apart, the deformation is affine, and a bond along
+$\mathbf t$ is stretched by $\ell\,\mathbf t\cdot\boldsymbol\varepsilon\,\mathbf t$. The
+energy density is
+\begin{equation}
+  w = \frac{k}{2}\cdot\frac{2\sqrt3}{\ell^2}\cdot\ell^2\,
+      \bigl\langle(\mathbf t\cdot\boldsymbol\varepsilon\,\mathbf t)^2\bigr\rangle
+    = \sqrt3\,k\,\bigl\langle(\mathbf t\cdot\boldsymbol\varepsilon\,\mathbf t)^2\bigr\rangle ,
+\end{equation}
+the average being over the three directions. For the dilation
+$\mathbf t\cdot\boldsymbol\varepsilon\,\mathbf t = \varepsilon_0$; for the shear it is
+$\varepsilon_0\cos2\varphi$, whose square averages to $\varepsilon_0^2/2$. Hence
+\begin{equation}
+  K_{2\mathrm D} = \frac{\sqrt3}{2}\,k,\qquad \mu = \frac{\sqrt3}{4}\,k,\qquad
+  Y = \frac{2}{\sqrt3}\,k = 1.155\,k,\qquad \nu = \frac13 .
+\end{equation}
+The procedure above, run on a regular lattice of $5.2\nm$ spacing cut to a disc of the same
+radius as the cap, returns these four numbers to four digits.
+
+\paragraph{Correction.} Until 3 December 2026 the energy of step~4 counted the bonds on the
+edge of the region in full. That overstates the moduli by the ratio of bonds to weighted
+bonds: it gave $Y = 1.29\,k$ here and $1.256\,k$ on the regular lattice, where the exact
+value is $1.155\,k$. Values of $\Psi$ converted from the network with $Y = 1.29\,k$ are
+$8.5\,\%$ too small. The distance by which the plate's edge is set outside the outermost
+nodes had been chosen to match the network with the old value; it was chosen again with the
+corrected one and is $1.4\nm$ instead of $1.0\nm$ (\texttt{docs/protein\_assembly.md},
+section~12.2).
+
+\subsection{Where \texorpdfstring{$Y$}{Y} enters}
+
+The model \eqref{eq:model} uses the network flattening energy $K_\sigma\eflat$ directly, so
+its predictions, the ``theory'' lines and $B_{\mathrm{eff}}$ in units of $K$ do not depend
+on $Y$. $Y$ is needed only to express the network result as a geometry factor,
+$\Psi = 2k\,\eflat/Yc_0^4$, and to turn a continuum estimate of $\Psi$ (the plate solution,
+the largest inscribed circle) into an energy.
+
+\subsection{What it leaves out: the angular terms in the plane}
+\label{app:Ytheta}
+
+The angles $\theta_{1,2}$ of \eqref{eq:bond} also resist a rotation of a bond \emph{within}
+the surface against the subunits it joins. Let the line of centres turn by a small angle
+$\alpha$ in the plane while the two subunits keep their orientation. The interfaces stay
+where the subunits hold them, so the line from one interface to the other turns by the
+larger angle $\alpha\,\ell/\sigma_0$, and both $\theta$ change by that:
+\begin{equation}
+  E_{\mathrm{bond}} = K_\theta\,\alpha^2\,\frac{\ell^2}{\sigma_0^2}.
+\end{equation}
+A dilation turns no bond. The pure shear turns a bond at the angle $\varphi$ by
+$\alpha = -\varepsilon_0\sin2\varphi$ and, on a regular lattice, leaves the subunits unturned.
+Summing as before,
+\begin{equation}
+  \mu = \frac{\sqrt3}{4}\,K_\sigma + \frac{\sqrt3}{2}\,\frac{K_\theta}{\sigma_0^2},
+  \qquad K_{2\mathrm D} = \frac{\sqrt3}{2}\,K_\sigma .
+  \label{eq:mutheta}
+\end{equation}
+With $K_\theta$ and $K_\sigma$ set to the same number (in $\mathrm{pN\,nm}$ and
+$\mathrm{pN/nm}$), $\ell = 5.2\nm$ and $d = 1.5\nm$, so $\sigma_0 = 2.2\nm$: the shear
+modulus rises from $0.433$ to $0.612\,K$ and $Y$ from $1.155$ to $1.43\,K$.
+
+The same was computed on the actual lattice (\texttt{lattice\_moduli\_check.py}): rigid
+subunits in the plane, each with a position and a rotation, joined by the $\sigma$ and
+$\theta$ terms of \eqref{eq:bond}, with the boundary strains and the energy density of the
+calculation above and every rotation free. It reproduces \eqref{eq:mutheta} on the regular
+lattice ($\mu = 0.6123$ against $0.6119\,K$) and gives for this lattice
+\begin{equation}
+  K_{2\mathrm D} = 0.883\,K,\quad \mu = 0.633\,K,\quad Y = 1.47\,K,\quad \nu = 0.17 ,
+\end{equation}
+that is, $24\,\%$ more Young modulus than the spring network. The $\omega$ term does not
+act in the plane. This contribution depends on $K_\theta/K_\sigma\sigma_0^2$, so on the
+interface distance $d$.
+
+The figures do not include it. As a guide to its size: the flattening energy of a sheet
+with free edges is proportional to $Y$, and multiplying the stretching term of
+\eqref{eq:model} by $1.47/1.19 = 1.24$ moves the predicted $c/c_0$ at $K = 100$ from $0.69$
+to $0.74$ for the intact cap (simulation $0.73$), from $0.60$ to $0.66$ for the crack that
+stops three bonds short of the rim ($0.65$), and from $0.35$ to $0.37$ for the crack through
+the rim ($0.28$). Over all 29 simulations the mean of measured minus predicted $c/c_0$ goes
+from $+0.056$ to $+0.028$ for the intact lattices, from $+0.022$ to $-0.020$ for those with a
+crack that ends inside, and from $-0.055$ to $-0.066$ for those cracked to the rim; the
+root-mean-square difference stays where it was ($0.063$ to $0.061$). The in-plane angular
+stiffness explains about half of what the intact lattices keep above the model and none of
+what the lattices cracked to the rim lose below it.
+
+\section{How \texorpdfstring{$B$}{B} is calculated}
+\label{app:B}
+
+$B$ is derived from the geometry of a bond; it is not computed numerically and not fitted.
+
+\subsection{One bond on a sphere}
+
+Take two bonded subunits on a sphere of curvature $c$, their centres a distance $\ell$
+apart along the surface, each with its frame following the surface normal. The chord
+between the centres dips below the tangent plane at each end by the angle
+\begin{equation}
+  \gamma(c) = \frac{\ell\,c}{2}
+\end{equation}
+(half the angle the bond subtends at the centre of the sphere). In the designed lattice,
+$c = c_0$, the interfaces lie on the chord, so each subunit holds its interface at the angle
+$\gamma(c_0)$ below its own tangent plane. On a sphere of another curvature the chord is at
+$\gamma(c)$ and the interface, rigid in the subunit, still at $\gamma(c_0)$: each arm from
+centre to interface makes the angle
+\begin{equation}
+  \delta = \gamma(c_0)-\gamma(c) = \frac{\ell}{2}\,(c_0-c)
+\end{equation}
+with the chord. Both arms are turned to the same side of the chord, so the line from one
+interface to the other stays parallel to it, and the two angles change by exactly $\delta$:
+\begin{equation}
+  \theta_1 = \theta_2 = \pi-\delta,\qquad
+  E_{\mathrm{bond}} = 2\cdot\frac{K_\theta}{2}\,\delta^2
+  = \frac{K_\theta}{4}\,\ell^2\,(c-c_0)^2 .
+  \label{eq:bondbend}
+\end{equation}
+The other terms do not contribute at this order. The two normals stay in the plane of the
+chord and the centre of the sphere, so $\omega$ does not change. $\sigma$ changes by
+$2d(1-\cos\delta)$ and by the difference between chord and arc, together $0.0065\nm$ at full
+flattening, which is under $1\,\%$ of the $\theta$ energy of the bond when
+$K_\sigma$ and $K_\theta$ are the same number. Evaluating $\theta$ from its definition for
+two subunits placed on spheres of several curvatures reproduces
+$\pi-\theta = \ell(c_0-c)/2$ to six digits (\texttt{lattice\_moduli\_check.py}).
+
+\subsection{Sum over the lattice}
+
+On a sphere the normal curvature is the same in every direction, so \eqref{eq:bondbend}
+holds for every bond whatever its direction. Setting the sum equal to the bending energy of
+a sheet, $2BA(c-c_0)^2$,
+\begin{equation}
+  \sum_{\langle ij\rangle}\frac{K_\theta}{4}\,\ell_{ij}^2\,(c-c_0)^2 = 2BA\,(c-c_0)^2
+  \quad\Longrightarrow\quad
+  B = \frac{K_\theta}{8A}\sum_{\langle ij\rangle}\ell_{ij}^2 .
+  \label{eq:Bsum}
+\end{equation}
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+bond list & $\sum\ell^2/8A$ & \\
+\midrule
+regular triangular lattice ($\sum\ell^2/A = 2\sqrt3$) & $\sqrt3/4 = 0.433$ & used in the model \\
+this lattice, all 429 bonds & $0.467$ & \\
+this lattice, bulk (each triangle owns half of each edge) & $0.455$ & \\
+\bottomrule
+\end{tabular}
+\end{center}
+For all bonds $\sum\ell^2 = 11\,852\nm^2$ and $A = 3176\nm^2$. The actual lattice is $5$ to $8\,\%$ above the regular one because its bonds are uneven
+(the sum is of $\ell^2$) and because the bonds of the rim, which border one triangle only,
+are counted in full. Using $0.467$ instead of $0.433$ raises the predicted $c/c_0$ of the
+full cap at $K = 100$ and $300$ by $0.001$ to $0.016$ (most for the cap cracked to the rim
+at $K=100$) and $B_{\mathrm{eff}}$ of the intact cap from $4.27$ to $4.30\,K$.
+
+\subsection{What \texorpdfstring{$B$}{B} is in terms of a Helfrich sheet}
+
+For a general small change $\delta\mathbf C$ of the curvature tensor a bond along
+$\mathbf t$ sees the normal curvature change $\mathbf t\cdot\delta\mathbf C\,\mathbf t$, and
+the same sum over a regular triangular lattice gives the energy density
+\begin{equation}
+  w = \frac{\sqrt3}{2}\,K_\theta\,
+      \bigl\langle(\mathbf t\cdot\delta\mathbf C\,\mathbf t)^2\bigr\rangle
+    = 2\kappa_\ell\,\delta H^2 + \bar\kappa_\ell\,\det\delta\mathbf C,
+  \qquad
+  \kappa_\ell = \frac{3\sqrt3}{8}K_\theta,\quad \bar\kappa_\ell = -\frac{\sqrt3}{4}K_\theta ,
+\end{equation}
+with $\delta H = \tfrac12\operatorname{tr}\delta\mathbf C$, using
+$\langle(\mathbf t\cdot\mathbf M\,\mathbf t)^2\rangle
+= \tfrac18[(\operatorname{tr}\mathbf M)^2+2\operatorname{tr}\mathbf M^2]$. For the spherical
+change of the model, $\delta\mathbf C = \delta c\,\mathbf 1$, this is
+$(2\kappa_\ell+\bar\kappa_\ell)\,\delta c^2 = 2B\,\delta c^2$: the $B$ of the model is
+$\kappa_\ell+\bar\kappa_\ell/2$, the rigidity against a change of curvature that stays
+spherical. A lattice that bends in one direction only is stiffer per unit of mean
+curvature.
+
+\subsection{Assumptions}
+
+\begin{itemize}
+  \item Every subunit's frame follows the normal of one sphere. In the bulk of a uniform
+        lattice that is the minimum by symmetry; subunits on the rim and on the flanks of a
+        crack have fewer bonds and can tilt.
+  \item The $\theta$ terms are counted for their out-of-plane part only
+        (section~\ref{app:Ytheta} for the in-plane part).
+  \item The bonds a crack removes are not taken out of the sum: the model keeps one $B$ and
+        one $A$ for all crack states of a cap (16 of 429 bonds for the crack through the rim).
+  \item It has not been checked against the energy the code itself reports for a lattice
+        held at an imposed curvature.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{grason2016} G.~M. Grason, Perspective: Geometrically frustrated assemblies,
+  \emph{J. Chem. Phys.} \textbf{145}, 110901 (2016).
+\bibitem{kohler2016} C. K\"ohler, R. Backofen and A. Voigt, Stress induced branching of
+  growing crystals on curved surfaces, \emph{Phys. Rev. Lett.} \textbf{116}, 135502 (2016).
+\bibitem{li2018} S. Li, P. Roy, A. Travesset and R. Zandi, Why large icosahedral viruses
+  need scaffolding proteins, \emph{Proc. Natl. Acad. Sci. USA} \textbf{115}, 10971 (2018).
+\bibitem{mitchell2017} N.~P. Mitchell, V. Koning, V. Vitelli and W.~T.~M. Irvine, Fracture
+  in sheets draped on curved surfaces, \emph{Nat. Mater.} \textbf{16}, 89 (2017).
+\end{thebibliography}
+
+\end{document}

@@ -156,7 +156,15 @@ def flatten_network(lat, broken, c=0.0, q0=None):
 
 def network_modulus(lat, broken=()):
     """2D Young modulus and Poisson ratio of the (flat, stress-free) network per unit spring
-    constant: boundary nodes displaced affinely, interior relaxed, for dilation and pure shear."""
+    constant: boundary nodes displaced affinely, interior relaxed, for dilation and pure shear.
+
+    The energy density is taken over the triangles whose three nodes are interior.  A bond on
+    the edge of that region belongs to it by half (its other triangle is outside), so each bond
+    is weighted by the number of the region's triangles it borders, over two.  Counting those
+    bonds in full, as this function did until 2026-12-03, overstates the moduli by the ratio of
+    bonds to shared bonds: 1.290 k instead of 1.189 k here, and 1.256 k instead of the exact
+    2 k / sqrt(3) = 1.1547 k on a regular triangular lattice of the same size, which the
+    weighted sum reproduces to four digits."""
     edges, _ = lat.edges_without(broken)
     Q = lat.Q
     n = len(Q)
@@ -177,7 +185,12 @@ def network_modulus(lat, broken=()):
     lu = splu(sparse.csc_matrix(K[ii][:, ii]))
     tris = [t for t in lat.T if inner[t].all()]
     area = sum(0.5 * abs(np.cross(Q[t[1]] - Q[t[0]], Q[t[2]] - Q[t[0]])) for t in tris)
-    in_edges = np.array([inner[a] and inner[b] for a, b in edges])
+    share = {}
+    for t in tris:
+        for i in range(3):
+            key = tuple(sorted((int(t[i]), int(t[(i + 1) % 3]))))
+            share[key] = share.get(key, 0) + 0.5
+    weight = np.array([share.get(tuple(sorted((int(a), int(b)))), 0.0) for a, b in edges])
 
     def energy(strain):
         U = Q @ strain.T
@@ -185,7 +198,7 @@ def network_modulus(lat, broken=()):
         x[ib] = U.ravel()[ib]
         x[ii] = lu.solve(-(K[ii][:, ib] @ x[ib]))
         dU = x.reshape(-1, 2)[edges[:, 0]] - x.reshape(-1, 2)[edges[:, 1]]
-        return 0.5 * np.sum(np.einsum("ij,ij->i", dU, u)[in_edges] ** 2) / area
+        return 0.5 * np.sum(weight * np.einsum("ij,ij->i", dU, u) ** 2) / area
 
     eps = 1.0
     w_dil = energy(np.array([[eps, 0], [0, eps]]))          # = 2 K2D eps^2
@@ -196,33 +209,13 @@ def network_modulus(lat, broken=()):
 
 # ----------------------------------------------------------------------------- 2. plate analogue
 
-EDGE_OFFSET = 1.0   # nm, see rasterize()
+EDGE_OFFSET = 1.4   # nm, see rasterize()
 
 
-def rasterize(lat, broken, h=0.25, margin=4.0, edge_offset=None):
-    """Material mask in the chart: the union of the triangles that kept all three bonds, grown
-    by edge_offset.  A boundary row of bonds stands for material on both of its sides, so the
-    lattice's mechanical edge lies outside its outermost nodes; with the edge on the nodes the
-    plate result is 1.3 (intact) to 2.0 (six radial cuts) times too soft against the network,
-    with 1.0 nm (0.2 of the 5.2 nm mean bond) it is within 3-14 % on six test patterns.  The
-    offset is calibrated on this lattice, not derived."""
-    edge_offset = EDGE_OFFSET if edge_offset is None else edge_offset
-    half = lat.rim + margin
-    n = int(np.ceil(2 * half / h)) + 1
-    xs = -half + h * np.arange(n)
-    mask = np.zeros((n, n), dtype=bool)
-    for tri in lat.intact_triangles(broken):
-        p = lat.Q[tri]
-        lo = np.floor((p.min(axis=0) + half) / h).astype(int)
-        hi = np.ceil((p.max(axis=0) + half) / h).astype(int) + 1
-        gx, gy = np.meshgrid(xs[lo[0]:hi[0]], xs[lo[1]:hi[1]], indexing="ij")
-        det = (p[1, 0] - p[0, 0]) * (p[2, 1] - p[0, 1]) - (p[2, 0] - p[0, 0]) * (p[1, 1] - p[0, 1])
-        l1 = ((gx - p[0, 0]) * (p[2, 1] - p[0, 1]) - (p[2, 0] - p[0, 0]) * (gy - p[0, 1])) / det
-        l2 = ((p[1, 0] - p[0, 0]) * (gy - p[0, 1]) - (gx - p[0, 0]) * (p[1, 1] - p[0, 1])) / det
-        inside = (l1 >= -1e-9) & (l2 >= -1e-9) & (l1 + l2 <= 1 + 1e-9)
-        mask[lo[0]:hi[0], lo[1]:hi[1]] |= inside
-    if edge_offset > 0:
-        mask = ndimage.distance_transform_edt(~mask) * h <= edge_offset
+REFERENCE_GRID = 0.125   # nm, see rasterize()
+
+
+def _fill_pinholes(mask, h):
     # Rasterisation pinholes (a few cells on a shared edge) are material, not holes: a plug
     # needs enough cells to define its plane, and a real crack gap is a triangle (> 8 nm^2) wide.
     lab, nlab = ndimage.label(~mask)
@@ -230,7 +223,43 @@ def rasterize(lat, broken, h=0.25, margin=4.0, edge_offset=None):
     for i, size in enumerate(sizes, start=1):
         if size * h * h < 4.0:
             mask[lab == i] = True
-    return mask, xs, h
+    return mask
+
+
+def rasterize(lat, broken, h=0.25, margin=4.0, edge_offset=None):
+    """Material mask in the chart: the union of the triangles that kept all three bonds, grown
+    by edge_offset.  A boundary row of bonds stands for material on both of its sides, so the
+    lattice's mechanical edge lies outside its outermost nodes; with the edge on the nodes the
+    plate result is 1.4 (intact) to 2.5 times too soft against the network.  EDGE_OFFSET is
+    calibrated on this lattice against the network, not derived (docs/protein_assembly.md 12.2).
+
+    The footprint is drawn and grown on a grid of REFERENCE_GRID or finer and then sampled at h,
+    so that every h sees the same shape.  Growing on the grid h itself rounds the offset to that
+    grid, differently for the two grids of plate_richardson(), whose extrapolation doubles the
+    difference: until 2026-12-03 that made the result jump by 5 to 10 % between offsets 0.05 nm
+    apart."""
+    edge_offset = EDGE_OFFSET if edge_offset is None else edge_offset
+    half = lat.rim + margin
+    n = int(np.ceil(2 * half / h)) + 1
+    sub = max(1, int(round(h / REFERENCE_GRID)))
+    hr = h / sub
+    xr = -half + hr * np.arange((n - 1) * sub + 1)
+    fine = np.zeros((len(xr), len(xr)), dtype=bool)
+    for tri in lat.intact_triangles(broken):
+        p = lat.Q[tri]
+        lo = np.floor((p.min(axis=0) + half) / hr).astype(int)
+        hi = np.ceil((p.max(axis=0) + half) / hr).astype(int) + 1
+        gx, gy = np.meshgrid(xr[lo[0]:hi[0]], xr[lo[1]:hi[1]], indexing="ij")
+        det = (p[1, 0] - p[0, 0]) * (p[2, 1] - p[0, 1]) - (p[2, 0] - p[0, 0]) * (p[1, 1] - p[0, 1])
+        l1 = ((gx - p[0, 0]) * (p[2, 1] - p[0, 1]) - (p[2, 0] - p[0, 0]) * (gy - p[0, 1])) / det
+        l2 = ((p[1, 0] - p[0, 0]) * (gy - p[0, 1]) - (gx - p[0, 0]) * (p[1, 1] - p[0, 1])) / det
+        inside = (l1 >= -1e-9) & (l2 >= -1e-9) & (l1 + l2 <= 1 + 1e-9)
+        fine[lo[0]:hi[0], lo[1]:hi[1]] |= inside
+    if edge_offset > 0:
+        fine = ndimage.distance_transform_edt(~fine) * hr <= edge_offset
+    fine = _fill_pinholes(fine, hr)
+    mask = _fill_pinholes(fine[::sub, ::sub].copy(), h)
+    return mask, xr[::sub], h
 
 
 def holes_of(mask):
