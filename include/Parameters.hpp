@@ -131,6 +131,18 @@ struct Param
     std::string restartInputFile = ""; ///< Optional checkpoint file to restart from
     std::string checkpointOutputFile = "slimed_restart.chk"; ///< Checkpoint file written during minimization
     int checkpointOutputInterval = 1000; ///< Iteration interval for checkpoint writes; <=0 disables checkpointing
+    /**
+     * @brief Whether the parameter file named checkpointOutputFile or
+     * checkpointOutputInterval at all.
+     *
+     * The minimizer checkpoints by default and does not read this. The
+     * dynamics driver never wrote a checkpoint, so it does only when it is
+     * asked to: with one of the two keys given and the interval positive.
+     * A dynamics input that names neither runs, and writes, exactly as it
+     * did before the driver could checkpoint. See docs/protein_assembly.md,
+     * "Checkpoint and restart".
+     */
+    bool checkpointKeysGiven = false;
 
     // physical constants
     double kCurv = 83.4;  ///< Bending modulus i.e. curvature constant (kc)

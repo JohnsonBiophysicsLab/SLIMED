@@ -160,6 +160,7 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 			 variableNameStr.compare("checkpointFile") == 0)
 	{
 		param.checkpointOutputFile = variableValueStr;
+		param.checkpointKeysGiven = true;
 		std::cout << "checkpointOutputFile set to: " << variableValueStr
 				  << std::endl;
 		return true;
@@ -168,6 +169,7 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 			 variableNameStr.compare("checkpointInterval") == 0)
 	{
 		param.checkpointOutputInterval = std::stoi(variableValueStr);
+		param.checkpointKeysGiven = true;
 		std::cout << "checkpointOutputInterval set to: " << variableValueStr
 				  << std::endl;
 		return true;

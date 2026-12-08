@@ -12,7 +12,16 @@
 #                                    write runs/<name>/input.params with the cluster's paths, copy job.sh
 #   cluster.sh submit <name> [sbatch options]
 #                                    sbatch one 36 h job on shared (the run is stopped at 35.5 h);
-#                                    e.g. --cpus-per-task=8 (job.sh asks for 4 and uses what it gets)
+#                                    e.g. --cpus-per-task=8 (job.sh asks for 4 and uses what it gets).
+#                                    On a run pushed with --checkpoint-steps that an earlier job
+#                                    stopped, the job continues it from its checkpoint (job.sh)
+#   cluster.sh chain <name> <jobs> [sbatch options]
+#                                    the same, and each job that is stopped at 35.5 h with a
+#                                    checkpoint submits the next, <jobs> jobs at most in all. Needs
+#                                    a run pushed with --checkpoint-steps; without one the chain
+#                                    ends after the first job
+#                                    To start such a run over instead of continuing it:
+#                                    cluster.sh submit <name> --export=ALL,FRESH=1
 #   cluster.sh status                squeue + where every run is
 #   cluster.sh pull <local dir>      bring back the small files of every run
 #   cluster.sh frames <name> <local dir> [<local lattice dir>]
@@ -67,13 +76,18 @@ submit)
   name=${2:?name}; shift 2
   $SSH "cd $R/runs && sbatch --job-name=nl_$name $* job.sh $name"
   ;;
+chain)
+  name=${2:?name}; jobs=${3:?number of jobs}; shift 3
+  [[ $jobs == <1-> ]] || { echo "chain: <jobs> must be a positive integer"; exit 1; }
+  $SSH "cd $R/runs && grep -Eq '^(checkpointOutputFile|checkpointFile)[ =]' $name/input.params || echo 'NOTE: $name/input.params names no checkpoint (push it with --checkpoint-steps): the chain will end after one job'; sbatch --job-name=nl_$name --export=ALL,CHAIN=$((jobs - 1)) $* job.sh $name"
+  ;;
 status)
-  $SSH "squeue -u yying7 -o '%.10i %.26j %.9P %.8T %.11M %.11l %R' | grep -v ' tar_'; cd $R/runs && for d in */; do d=\${d%/}; echo \"== \$d: heartbeat (epoch iteration,monomers) \$(tail -1 \$d/timing.txt 2>/dev/null) | iteration,monomers,E_bond,E_lattice \$(tail -1 \$d/inputassembly.csv 2>/dev/null | cut -d, -f1,2,6,7) | diverged \$(grep -ci diverged \$d/run.log 2>/dev/null) | \$(cat \$d/time.txt 2>/dev/null)\"; done"
+  $SSH "squeue -u yying7 -o '%.10i %.26j %.9P %.8T %.11M %.11l %R' | grep -v ' tar_'; cd $R/runs && for d in */; do d=\${d%/}; echo \"== \$d: heartbeat (epoch iteration,monomers) \$(tail -1 \$d/timing.txt 2>/dev/null) | iteration,monomers,E_bond,E_lattice \$(tail -1 \$d/inputassembly.csv 2>/dev/null | cut -d, -f1,2,6,7) | diverged \$(grep -ci diverged \$d/run.log 2>/dev/null) | checkpoint \$(date -r \$d/run.ckpt +%m-%dT%H:%M 2>/dev/null) \$(cat \$d/done.txt 2>/dev/null) | \$(tail -1 \$d/time.txt 2>/dev/null)\"; done"
   ;;
 pull)
   dest=${2:?local dir}
   mkdir -p $dest
-  $SSH "cd $R/runs && tar czf - */input.params */run.log */time.txt */timing.txt */inputassembly.csv slurm-*.out 2>/dev/null" | tar xzf - -C $dest
+  $SSH "cd $R/runs && tar czf - */input.params */run.log */time.txt */timing.txt */inputassembly.csv */done.txt slurm-*.out 2>/dev/null" | tar xzf - -C $dest
   ls $dest
   ;;
 frames)

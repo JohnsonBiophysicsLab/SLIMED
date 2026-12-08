@@ -23,6 +23,7 @@
 #include "Block_cholesky.hpp"
 #include "Dynamics.hpp"
 #include "Lattice_kernel.hpp"
+#include "io/Binary_stream.hpp"
 
 class ProteinAssembly
 {
@@ -224,6 +225,30 @@ public:
     /// The current lattice energy of the active cluster (bonded mode).
     double lattice_energy() const;
 
+    /**
+     * @name Checkpoint and restart (docs/protein_assembly.md, "Checkpoint and restart")
+     *
+     * What the assembly itself carries from one step to the next: the
+     * order and iterations of the additions, the counters, the random
+     * stream of the selection and the Metropolis test, the membrane's
+     * reactions the next relaxation moves the proteins by, and the state
+     * of the implicit step's preconditioner. The monomers' positions,
+     * frames, activity and foot points live on the Mesh and are saved with
+     * it (io/Dynamics_checkpoint.hpp). Everything setup() derives from the
+     * lattice file and the starting mesh (the bonds, the reference
+     * placement, the kernel's terms) is not saved: a restart runs setup()
+     * again on the same input and then calls load_state().
+     * @{
+     */
+    void save_state(slimed::BinaryWriter &out) const;
+    /// Requires setup() to have run and the Mesh's scaffolding state to
+    /// have been restored first. Rebuilds the preconditioner's factor from
+    /// the poses it was built at, which is the same arithmetic as the
+    /// build the interrupted run did, so the solves that follow are the
+    /// same to the last bit.
+    void load_state(slimed::BinaryReader &in);
+    /** @} */
+
 private:
     DynamicMesh &mesh;
     std::mt19937_64 rng;
@@ -265,6 +290,8 @@ private:
     bool factorFresh = false;        ///< No solve has used it yet.
     int factorFreshIterations = 0;   ///< CG iterations of the first solve after the build.
     long long factorExcessIterations = 0; ///< Iterations beyond that, summed since the build.
+    /// The poses the factor was built at: what a restart rebuilds it from.
+    std::vector<lattice_kernel::Pose> factorPoses;
     void orient_lattice();
     void activate(int monomer, int iteration, const Matrix &point, const Matrix &rotation);
     int choose_candidate(const std::vector<int> &candidates);

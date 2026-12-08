@@ -1625,10 +1625,132 @@ production inputs with lattices of 250 to 3761 subunits, four threads, the old s
 (`none`, `mesh`) against the defaults in one binary. A step in the steady lattice goes from
 14.5 to 4.3 ms at 1000 subunits on the clamped sheet and from 50.7 to 16.6 ms on the fluid
 tile (caps of the NERDSS lattice), from 42.7 to 15.5 ms and from 120.8 to 31.0 ms at 3761 (flat
-lattices of the same network); 2.8 to 3.5 iterations a step at every size. Timed on the Mac;
-the Rockfish set (`analysis/integrator_study/timing_cluster.sh`) has not run. A run that adds a
-subunit more often than about every 5 steps is slower with the factor, which is rebuilt at
-every addition.
+lattices of the same network); 2.8 to 3.5 iterations a step at every size. Those are the Mac's
+figures (M5). On a Rockfish Xeon node (7 December, two passes) the same steps cost 22.4 → 6.5
+and 81.1 → 26.5 ms at 1000 subunits, 72.2 → 28.4 and 214.8 → 55.8 ms at 3761: the same gain,
+on a machine 1.2 to 1.8 times slower. Summed over a production run (one subunit per 1233
+steps to 3761, then 5000 µs) that is 53 h → 13 h for the clamped sheet and 183 h → 44 h for
+the fluid tile. A run that adds a subunit more often than about every 5 steps is slower with
+the factor, which is rebuilt at every addition.
+
+## 15. Checkpoint and restart (2026-12-07)
+
+A growth of the NERDSS lattice does not fit into one 36 h job (`run044_p400_flip_Kth10000` was
+stopped at 104.8 ms and 1417 of 3761 subunits). The dynamics driver can now be stopped and
+continued. The keys are the minimizer's:
+
+```
+checkpointOutputFile = run.ckpt        # alias checkpointFile
+checkpointOutputInterval = 30000       # iterations
+restartInputFile = run.ckpt            # alias restartFrom; only in the job that continues
+```
+
+**Writing.** `run_dynamics_flat` checkpoints only when the parameter file names
+`checkpointOutputFile` or `checkpointOutputInterval` (and the interval is positive; the file
+is `slimed_restart.chk` when only the interval is given): an input that names neither runs as
+before, to the byte. The checkpoint is written at the end of every
+`checkpointOutputInterval`-th iteration, at the end of the run, and when the process receives
+SIGTERM or SIGUSR1 (`timeout -s TERM`, as `job.sh` sends it; whether `scancel` or the queue's
+own time limit reach the driver depends on how Slurm signals the batch step and has not been
+tried): the driver finishes
+the iteration it is in, writes the checkpoint, prints `Stop requested (signal): stopped after
+iteration N` and returns normally, without the `vertex_final` files of a finished run. The
+file is written beside itself (`run.ckpt.tmp`), synced and renamed, so a run killed while
+writing leaves the previous checkpoint whole. A run that diverged writes none at the
+divergence. Without the keys the signal kills the run as it always did.
+
+**Restarting.** The same `input.params` plus `restartInputFile`, in the directory of the run,
+with the same binary. The driver sets the run up from the parameter file as at the start
+(mesh, lattice, bonds, reference areas, the box's mobility; it writes none of the start-up
+files again), loads the checkpoint over it, cuts every output it appends to back to the length
+recorded in the checkpoint (`EnergyForce.csv`, `meshpointinput.csv`, `surfacepointinput.csv`,
+`inputproteins.csv`, `inputassembly.csv`, `inputbox.csv`, `inputEdgeFlips.csv`, the local
+frames), removes the `inputface_<n>.csv` of later iterations, and goes on at the next
+iteration, appending. So a run that was killed after its last checkpoint and had written past
+it loses those rows and writes them again; nothing is repeated or missing. A checkpoint that
+is damaged, cut short, of another mesh or lattice, or the minimizer's, and outputs that are
+shorter than the checkpoint says, are refused before anything is changed. `maxIterations` may
+be raised to extend a finished run; changing anything else between the jobs is not checked
+(a different `timeStep` or `randomSeed` gets a note) and gives a different run.
+
+**What the file holds** (`include/io/Dynamics_checkpoint.hpp`, binary, every double as its
+eight bytes; 4.4 MB for the 400 nm tile with the 3761-subunit lattice): the control points
+with their previous and reference positions, the per-term forces and energies the next step
+is driven and logged with, the connectivity as it stands after the flips (edge table, every
+neighbour list and one-ring in its order, the sparse surface solver's own tables), the box
+and its running tension, the area and virial totals, the subunits (active set, order and
+iteration added, positions, rotations, foot points as face and barycentric coordinates,
+counters, the state of the addition's random stream), the poses the preconditioner was built
+at and its refresh counters (the factor is rebuilt from them, with the same arithmetic), the
+flip totals, and the output lengths. The thermal noise, the flip draws and the box noise are
+counter-based (keyed on `randomSeed`, the iteration and the vertex or attempt), so they need
+no state; the mean-height pin has no reference to carry. It is not the minimizer's file
+(`SLIMED_RESTART_V2`): that one rebuilds the edge table and the neighbour lists from the
+faces, which numbers the edges differently, and the flip sweep draws edges by their number.
+
+**How exact.** At one thread the restarted run is the uninterrupted run, bit for bit, in
+every output file. Checked on the production input (`precond_dt012/smoke`: periodic 400 nm
+tile, elastic box, pinned mean height, flips, 3 wall substeps, the bonded NERDSS lattice on the
+surface bond with the implicit step, re-binding every 50 steps; 12 000 steps) against the
+binary from before the change: 15 restarts, among them at iterations 616, 617 and 618 (an
+addition is at 617), 1000 and 1001 (a frame), 1050 and 1051 (a re-binding) and six SIGTERM
+stops at arbitrary iterations, and separately five `kill -9` with restarts from the interval
+checkpoint: all 27 output files identical. The same for a fast growth on that tile (a subunit
+every 60 steps, 67 subunits, the factor rebuilt 151 times; 10 restarts, 4 kills) and for the
+clamped 300 nm sheet without flips or box (12 restarts, 4 kills). With checkpointing on and
+no stop, and with the keys absent, the outputs are also identical to the old binary's.
+
+With several threads no two runs of this code are identical, restart or not: the energy, area
+and virial totals are OpenMP reductions whose order of summation changes from run to run, and
+the virial drives the box. Two uninterrupted 4-thread runs of the old binary on the
+production input first differ in the box log's tension at iteration 1000, the first frame
+after the start (0.0123041722358 against 0.0123041722344 pN/nm), in `E_bond` of the assembly
+log at the same frame (0.02277802842 against 0.0227780398), in `EnergyForce.csv` at row 126
+(the last printed digit of `E_HarmonicBond`); after 12 000 steps the control points still
+agree to the eight digits of the frame and `E_bond` to nine, and the flip log holds the same
+63 325 attempts with the same outcomes. A 4-thread run stopped twice by SIGTERM (restarted at
+iterations 2131 and 5970) differs from the first of those two in the same places by the same
+amounts (tension 0.0123041722343, `E_bond` 0.0227780388 at iteration 1000, the same row
+126; the same eight and nine digits at the end): it is the continuation of the run, not a
+copy of it to the last bit. For that, run at `OMP_NUM_THREADS=1`.
+
+One thing found on the way: a refused flip trial flips the edge and flips it back, which
+leaves the triangulation and its version number as they were but two neighbour lists in a
+different order. The sparse surface solver is not rebuilt for it and keeps summing in the old
+order. A restart that built the solver from the lists as they stand was one unit in the last
+place off in the first step after any iteration whose flips were all refused; hence the
+solver's tables in the file.
+
+**`EnergyForce.csv`** used to be written once, when the run returned, so a run stopped by the
+queue had none. It is now appended to as the run goes: the header and row 0 at the start, the
+rows so far at every trajectory frame (every 1000 steps in a run without frames), at every
+checkpoint and at the end. The finished file is the same, byte for byte.
+
+**Not covered.** `beadEnabled`, `vertexMoveEnabled` and `lipidFlowMode = local | global`
+carry state the file does not hold; the driver refuses to checkpoint or restart with them. The
+CUDA backend is allowed but untested. The file is read back on the kind of machine that wrote
+it (native byte order and struct layout), by the same build.
+
+**On the cluster** (`analysis/nerdss_lattice/`): `make_run.py --checkpoint-steps N` writes the
+two keys; `job.sh` stops the run at `RUN_HOURS` with `timeout -s TERM`, and a later job on the
+same run finds `run.ckpt`, adds `restartInputFile` to `input.params` and continues, appending
+to `run.log`, `time.txt` and `timing.txt` (`== part N` marks each job in `run.log`).
+`cluster.sh chain <name> <jobs>` submits the first job with `CHAIN=<jobs - 1>`; each job that
+was stopped with a checkpoint submits the next. `cluster.sh submit <name>` continues one job
+at a time; `--export=ALL,FRESH=1` starts the run over. A finished run leaves `done.txt`.
+Rebuilding the binary between the jobs of a chain (`cluster.sh build`) gives a continuation
+that is not bit-identical and, if the checkpoint layout changed, a refusal.
+
+**Tests** (`tests/test_dynamics_checkpoint.cpp`, 17): the byte stream; a fresh set-up loaded
+from a checkpoint writes the same checkpoint, byte for byte, with the flipped connectivity in
+the same order; damaged, short, foreign and minimizer files are refused and change nothing;
+outputs are cut back, or refused when shorter than recorded; the signal sets the flag and
+the handlers are put back; on a small periodic fluid sheet with the bonded lattice a run in
+six pieces (stops on an addition, after one, on a frame, on a re-binding) writes the outputs
+of the run in one piece, also after an iteration whose flips were all refused, after writing
+past its checkpoint, and after a stop request in mid-run; the same on the clamped sheet;
+interval checkpoints do not change the run; a run without the keys writes no checkpoint and
+leaves the signal alone; the features above are refused.
 
 ## 6f. The 1 s runs (finished 2026-11-07 and 2026-11-08)
 

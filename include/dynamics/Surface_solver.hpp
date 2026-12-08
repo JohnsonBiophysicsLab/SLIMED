@@ -81,6 +81,7 @@
 #include <string>
 #include <vector>
 
+#include "io/Binary_stream.hpp"
 #include "linalg/Linear_algebra.hpp"
 
 class Mesh;
@@ -162,6 +163,24 @@ public:
 
     /// Largest |M x - b| over the last solve, for the startup diagnostic.
     double lastResidual() const { return lastResidual_; }
+
+    /**
+     * @name Checkpoint (io/Dynamics_checkpoint.hpp)
+     *
+     * The tables as they stand, not as build() would make them now. A flip
+     * trial that is refused flips the edge and flips it back, which leaves
+     * the triangulation and Mesh::topologyVersion as they were but the two
+     * vertices' neighbour lists in another order. The solver is not rebuilt
+     * (the version did not move), so its rows keep the order of the lists
+     * it was built from, and a restart that built it afresh would sum each
+     * row in the new order and round differently in the last digit.
+     * @{
+     */
+    void save_state(BinaryWriter &out) const;
+    /// @throw std::runtime_error if the tables are not those of a solver
+    ///        for @p nVertices vertices.
+    void load_state(BinaryReader &in, int nVertices);
+    /** @} */
 
 private:
     /// Solve K x = b over the free vertices, by conjugate gradients.

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 
 #include <gsl/gsl_eigen.h>
@@ -1262,6 +1263,8 @@ bool ProteinAssembly::build_lattice_factor(double dt, const std::vector<lattice_
     factorActiveCount = nA;
     factorTimeStep = dt;
     factorBuilds++;
+    // Kept for a restart, which rebuilds this factor from the same poses.
+    factorPoses = poseOf;
     latticeFactor.clear();
     latticeFactor.add_identity(1.0);
 
@@ -1951,4 +1954,164 @@ void ProteinAssembly::append_frame(const std::string &filepath, int iteration)
         }
         out << '\n';
     }
+}
+
+void ProteinAssembly::save_state(slimed::BinaryWriter &out) const
+{
+    out.tag("assembly");
+    out.i32(monomer_count());
+    out.vec(addOrder);
+    out.vec(addIteration);
+    out.i64(attempts);
+    out.i64(accepted);
+    out.i64(rejected);
+    {
+        // The generator's whole state, in the text form the standard defines.
+        std::ostringstream state;
+        state << rng;
+        out.str(state.str());
+    }
+    out.matrix(rigidTranslation);
+    out.f64(lastTrialEnergy);
+    out.f64(lastTrialProbability);
+    out.i32(lastTrialMonomer);
+    out.flag(lastTrialAccepted);
+    out.f64(latticeEnergy);
+    out.i32(relaxationSubsteps);
+    out.i32(lastNewtonIterations);
+    out.i32(lastSolverIterations);
+    out.i64(newtonIterationsSinceLog);
+    out.i64(solverIterationsSinceLog);
+    out.i64(relaxationsSinceLog);
+    out.flag(lastStepCapped);
+    out.i64(cappedSteps);
+    out.i64(implicitSteps);
+    out.i64(solverCeilingHits);
+    out.i64(negativeCurvatureStops);
+    out.i64(factorBuilds);
+    out.i64(static_cast<long long>(membraneForceOnPoints.size()));
+    for (const Matrix &force : membraneForceOnPoints)
+    {
+        out.matrix(force);
+    }
+
+    // The preconditioner. The factor itself is not written: it is a
+    // function of the poses it was built at, the step and the active set,
+    // and those are.
+    out.tag("assembly-factor");
+    const bool factorInUse = latticeFactor.factorized() && factorActiveCount == active_count() &&
+                             factorPoses.size() == static_cast<std::size_t>(monomer_count());
+    out.flag(factorInUse);
+    out.i32(factorActiveCount);
+    out.f64(factorTimeStep);
+    out.flag(factorStale);
+    out.flag(factorFresh);
+    out.i32(factorFreshIterations);
+    out.i64(factorExcessIterations);
+    if (factorInUse)
+    {
+        out.vec(factorPoses);
+    }
+    out.tag("assembly-end");
+}
+
+void ProteinAssembly::load_state(slimed::BinaryReader &in)
+{
+    const std::string where = "[ProteinAssembly::load_state] ";
+    in.tag("assembly");
+    const int n = in.i32();
+    if (n != monomer_count())
+    {
+        throw std::runtime_error(where + "the checkpoint is of a lattice of " + std::to_string(n) +
+                                 " monomers; this run's has " + std::to_string(monomer_count()) + ".");
+    }
+    in.vec(addOrder);
+    in.vec(addIteration);
+    if (addOrder.size() != addIteration.size())
+    {
+        throw std::runtime_error(where + "the checkpoint's addition order and iterations disagree in length.");
+    }
+    for (const int monomer : addOrder)
+    {
+        if (monomer < 0 || monomer >= n || !mesh.scaffolding_point_active(monomer))
+        {
+            throw std::runtime_error(where + "the checkpoint's addition order names monomer " +
+                                     std::to_string(monomer) + ", which the restored lattice does not hold as active.");
+        }
+    }
+    attempts = in.i64();
+    accepted = in.i64();
+    rejected = in.i64();
+    {
+        std::istringstream state(in.str());
+        state >> rng;
+        if (!state)
+        {
+            throw std::runtime_error(where + "the checkpoint's random stream could not be read.");
+        }
+    }
+    in.matrix(rigidTranslation);
+    lastTrialEnergy = in.f64();
+    lastTrialProbability = in.f64();
+    lastTrialMonomer = in.i32();
+    lastTrialAccepted = in.flag();
+    latticeEnergy = in.f64();
+    relaxationSubsteps = in.i32();
+    lastNewtonIterations = in.i32();
+    lastSolverIterations = in.i32();
+    newtonIterationsSinceLog = in.i64();
+    solverIterationsSinceLog = in.i64();
+    relaxationsSinceLog = in.i64();
+    lastStepCapped = in.flag();
+    cappedSteps = in.i64();
+    implicitSteps = in.i64();
+    solverCeilingHits = in.i64();
+    negativeCurvatureStops = in.i64();
+    const long long savedFactorBuilds = in.i64();
+    const long long nForces = in.i64();
+    if (nForces < 0 || nForces > n)
+    {
+        throw std::runtime_error(where + "the checkpoint's membrane forces do not fit the lattice.");
+    }
+    membraneForceOnPoints.assign(static_cast<std::size_t>(nForces), Matrix());
+    for (Matrix &force : membraneForceOnPoints)
+    {
+        in.matrix(force);
+    }
+
+    in.tag("assembly-factor");
+    const bool factorInUse = in.flag();
+    const int savedActiveCount = in.i32();
+    const double savedTimeStep = in.f64();
+    const bool savedStale = in.flag();
+    const bool savedFresh = in.flag();
+    const int savedFreshIterations = in.i32();
+    const long long savedExcessIterations = in.i64();
+    latticeFactor = BlockCholesky();
+    factorPoses.clear();
+    if (factorInUse)
+    {
+        std::vector<lattice_kernel::Pose> savedPoses;
+        in.vec(savedPoses);
+        if (savedPoses.size() != static_cast<std::size_t>(n) || savedActiveCount != active_count())
+        {
+            throw std::runtime_error(where + "the checkpoint's preconditioner does not fit the lattice.");
+        }
+        // The build the interrupted run did, again: same poses, same step,
+        // same active set in the same order.
+        factorActiveCount = -1;
+        build_lattice_factor(savedTimeStep, savedPoses);
+    }
+    factorActiveCount = savedActiveCount;
+    factorTimeStep = savedTimeStep;
+    factorStale = savedStale;
+    factorFresh = savedFresh;
+    factorFreshIterations = savedFreshIterations;
+    factorExcessIterations = savedExcessIterations;
+    factorBuilds = savedFactorBuilds;
+    in.tag("assembly-end");
+
+    // The logs this run appends to already have their headers.
+    logHeaderWritten = true;
+    frameHeaderWritten = true;
 }

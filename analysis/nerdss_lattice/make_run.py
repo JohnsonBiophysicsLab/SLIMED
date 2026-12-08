@@ -6,7 +6,7 @@
                        [--total-us T | --after-us 5000] [--frame-us 200] [--rebind 0]
                        [--propagate 1] [--bond normal|z|plain] [--seed-monomer N]
                        [--Ktheta K] [--periodic TILE] [--box-tension 0] [--flips] [--flip-rate 0.05]
-                       [--dt 0.06] [--max-step NM]
+                       [--dt 0.06] [--max-step NM] [--checkpoint-steps N]
 
 The run is the lFace 20 run of the lattice sweep (analysis/lattice_sweep/make_runs.py: 300 nm
 clamped sheet, kc 83.4, in-plane dynamics with the prescribed mesh terms, no flips, dt 0.06 us,
@@ -44,6 +44,15 @@ Options for the sheet (the defaults are the clamped, fixed-connectivity sheet ab
                     another step give --add-steps, --frame-steps and --rebind for the same microseconds
                     (docs/integrator_options.md 4.2; at 0.12 us: 617, 3333 and 50 for 1233, 6667 and 100)
 
+  --checkpoint-steps N
+                    checkpointOutputFile = run.ckpt and checkpointOutputInterval = N: the run writes a
+                    checkpoint every N steps, when it is stopped by SIGTERM (job.sh's `timeout -s TERM`)
+                    and at its end, and job.sh continues it from there in the next job
+                    (docs/protein_assembly.md, "Checkpoint and restart"). Omitted, neither key is
+                    written and the run is as before. A checkpoint of the 400 nm tile with the 3761-mer
+                    is 4.4 MB and written in well under a second; the interval only matters for a job
+                    that dies without the signal, so an hour's worth of steps is plenty
+
 <lattice dir> holds lattice.csv and lattice_ref.json. --info (default <local lattice dir>/
 lattice_info.json, here the --local-lattice directory) gives the subunit count and the seed.
 """
@@ -75,7 +84,7 @@ def periodic_sheet(tile):
 
 def params(name, lattice_dir, info, K, add_steps, total_steps, frame_steps, rebind, propagate, bond, seed_monomer,
            k_theta=None, periodic=None, box_tension=0.0, flips=False, flip_rate=0.05, dt=DT, max_step=MAX_STEP,
-           solver=None):
+           solver=None, checkpoint_steps=None):
     n = info["subunits"]
     DT = dt  # the rest of this function reads the run's own step
     spec = dict(lface=LFACE, dt=DT, K=K, total=total_steps * DT, frame=frame_steps * DT, add=add_steps * DT,
@@ -150,6 +159,9 @@ def params(name, lattice_dir, info, K, add_steps, total_steps, frame_steps, rebi
         out += ["", "# The area reservoir: the periodic box relaxes to the target frame tension.",
                 "elasticBoxEnabled = true", f"elasticBoxTension = {box_tension:g}", "elasticBoxThermal = true",
                 "elasticBoxCoupling = isotropic", "elasticBoxVertexGasTerm = true"]
+    if checkpoint_steps:
+        out += ["", "# Checkpoint: every this many steps, on SIGTERM and at the end; job.sh restarts from it.",
+                "checkpointOutputFile = run.ckpt", f"checkpointOutputInterval = {checkpoint_steps}"]
     return "\n".join(header + out)
 
 
@@ -184,7 +196,11 @@ def main():
                          "binary); omitted, no key is written and an earlier binary still reads the file")
     ap.add_argument("--max-step", type=float, default=None,
                     help="proteinAssemblyImplicitMaxStep, nm (default 0.1 at 0.06 us, in proportion to --dt, at most 0.4)")
+    ap.add_argument("--checkpoint-steps", type=int, default=None,
+                    help="write run.ckpt every this many steps, on SIGTERM and at the end (default: no checkpoint)")
     args = ap.parse_args()
+    if args.checkpoint_steps is not None and args.checkpoint_steps <= 0:
+        ap.error("--checkpoint-steps must be positive (leave it out for a run without checkpoints)")
     dt = args.dt
     max_step = args.max_step if args.max_step is not None else min(0.4, MAX_STEP * dt / DT)
     with open(args.info) as handle:
@@ -201,7 +217,8 @@ def main():
     seed = info["seed"] if args.seed_monomer is None else args.seed_monomer
     text = params(args.name, args.lattice_dir, info, args.K, add, total, frame, args.rebind, args.propagate,
                   args.bond, seed, k_theta=args.Ktheta, periodic=args.periodic, box_tension=args.box_tension,
-                  flips=args.flips, flip_rate=args.flip_rate, dt=dt, max_step=max_step, solver=args.solver)
+                  flips=args.flips, flip_rate=args.flip_rate, dt=dt, max_step=max_step, solver=args.solver,
+                  checkpoint_steps=args.checkpoint_steps)
     os.makedirs(os.path.join(args.out, args.name), exist_ok=True)
     with open(os.path.join(args.out, args.name, "input.params"), "w") as handle:
         handle.write(text)
