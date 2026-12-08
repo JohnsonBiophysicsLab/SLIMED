@@ -363,6 +363,15 @@ bool Mesh::evaluate_edge_flip(int iEdge, EdgeFlipDelta &delta, std::string *why)
     const FaceSubsetEnergy before =
         evaluate_face_subset(patch, resampleLipids ? &areasBefore : nullptr);
 
+    // Scaffolding points bound to the surface of this patch
+    // (Param::scaffoldingBindingSite = surface): the flip changes the limit
+    // surface under them, and retriangulates the face two of them may be
+    // bound to, so their bond energy is part of the difference. Empty, and
+    // nothing below runs, under the vertex bond.
+    const ScaffoldFlipCarry boundPoints = scaffolding_prepare_flip(patch);
+    const double bondBefore =
+        boundPoints.points.empty() ? 0.0 : scaffolding_bond_energy_of_points(boundPoints.points);
+
     // The trial below flips and flips back, and each of those bumps
     // topologyVersion. That leaves the mesh exactly as it was but the version
     // two ahead, which is not a harmless overcount: the version is the signal
@@ -441,7 +450,18 @@ bool Mesh::evaluate_edge_flip(int iEdge, EdgeFlipDelta &delta, std::string *why)
     const FaceSubsetEnergy after =
         evaluate_face_subset(patch, resampleLipids ? &areasAfter : nullptr);
     const MeshEdge edgeAfterTrial = edges[iEdge];
+    double bondAfter = 0.0;
+    if (!boundPoints.points.empty())
+    {
+        // Where the accepted flip would leave them, priced, and put back.
+        scaffolding_carry_after_flip(boundPoints, edgeAfterTrial.face[0], edgeAfterTrial.face[1]);
+        bondAfter = scaffolding_bond_energy_of_points(boundPoints.points);
+    }
     flip_edge(iEdge); // restore
+    if (!boundPoints.points.empty())
+    {
+        scaffolding_restore_after_flip(boundPoints);
+    }
     if (localLipids)
     {
         // The carry is an involution: carrying back through the reverse flip
@@ -499,11 +519,14 @@ bool Mesh::evaluate_edge_flip(int iEdge, EdgeFlipDelta &delta, std::string *why)
                                  (delta.volume + 2.0 * (param.vol - param.vol0));
     }
 
-    // The scaffolding term does not appear: it is a function of vertex
-    // positions and a flip moves no vertex. Faces carrying an insertion are
-    // refused by the admission test for a different reason -- their per-face
+    // The scaffolding term under the vertex bond does not appear: it is a
+    // function of vertex positions and a flip moves no vertex. Under the
+    // surface bond it does, because the surface the points are bound to
+    // changes with the connectivity. Faces carrying an insertion are refused
+    // by the admission test for a different reason -- their per-face
     // spontaneous curvature would migrate to the other triangle.
+    delta.scaffolding = bondAfter - bondBefore;
     delta.energy = delta.bending + delta.regularization + delta.areaConstraint +
-                   delta.volumeConstraint;
+                   delta.volumeConstraint + delta.scaffolding;
     return true;
 }

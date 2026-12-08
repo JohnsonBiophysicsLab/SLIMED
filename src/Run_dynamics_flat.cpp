@@ -1,5 +1,6 @@
 #include "Run_simulation.hpp"
 #include "dynamics/Divergence_guard.hpp"
+#include "dynamics/Protein_assembly.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,8 +59,17 @@ void run_dynamics_flat(std::string param_filename) {
         mesh.set_insertion_patch(insertionPatch);
     }
 
+    // The protein assembly: the scaffolding lattice grows one monomer at a
+    // time during the run. It places the seed monomer itself, so the
+    // scaffolding setup below is for the static scaffold only. See
+    // docs/protein_assembly.md.
+    ProteinAssembly assembly(mesh);
+    if (mesh.param.proteinAssemblyEnabled)
+    {
+        assembly.setup();
+    }
     // Scaffolding mode
-    if (mesh.param.isEnergyHarmonicBondIncluded)
+    else if (mesh.param.isEnergyHarmonicBondIncluded)
     { 
         // read scaffolding file
         mesh.param.scaffoldingPoints = import_scaffolding_mesh(mesh.param.scaffoldingFileName);
@@ -150,6 +160,19 @@ void run_dynamics_flat(std::string param_filename) {
         {
             model.append_lipid_face_frame(lipidFacePath);
         }
+    }
+
+    // The assembly logs: one row per trajectory frame in assembly.csv, and
+    // the assembled monomers' positions per frame in proteins.csv, the first
+    // rows for the seed before any step.
+    const std::string assemblyLogPath = param_filename + "assembly.csv";
+    const std::string proteinsPath = param_filename + "proteins.csv";
+    if (mesh.param.proteinAssemblyEnabled)
+    {
+        std::remove(assemblyLogPath.c_str());
+        std::remove(proteinsPath.c_str());
+        assembly.append_log(assemblyLogPath, 0);
+        assembly.append_frame(proteinsPath, 0);
     }
 
     ///////////////////////////////////////
@@ -296,6 +319,10 @@ void run_dynamics_flat(std::string param_filename) {
                 // meaningless without the triangles it belongs to.
                 dynamics_output_face_frame(mesh, param_filename, model.iteration + 1);
             }
+            if (mesh.param.proteinAssemblyEnabled) {
+                assembly.append_log(assemblyLogPath, model.iteration + 1);
+                assembly.append_frame(proteinsPath, model.iteration + 1);
+            }
         }
 
         // Record the Energy and nodal Force
@@ -358,6 +385,18 @@ void run_dynamics_flat(std::string param_filename) {
             // Falls back to the whole-mesh pass when the incremental one is
             // not available (parameter off, device backend, local lipid flow).
             mesh.Compute_Energy_And_Force_After_Flips();
+        }
+
+        // The proteins: relax down the force the evaluation just put on them,
+        // then, if one is due, add a monomer. Both leave the bond forces on
+        // the vertices current, so the next Brownian step pulls from where
+        // the proteins now are; the lattice energy in the totals is that of
+        // the evaluation above.
+        if (mesh.param.proteinAssemblyEnabled) {
+            assembly.relax(model.iteration + 1);
+            if (assembly.addition_due(model.iteration + 1)) {
+                assembly.attempt_addition(model.iteration + 1);
+            }
         }
 
         // A run that has gone non-finite has nothing left to say, and it says
@@ -428,6 +467,28 @@ void run_dynamics_flat(std::string param_filename) {
                   << meanTension << " pN/nm (target " << mesh.param.elasticBoxTension
                   << "); " << model.boxClippedSteps
                   << " steps clipped at elasticBoxMaxStrainPerStep." << std::endl;
+    }
+
+    if (mesh.param.proteinAssemblyEnabled) {
+        std::cout << "[run_dynamics_flat] Protein assembly: " << assembly.active_count() << " of "
+                  << assembly.monomer_count() << " monomers assembled (" << assembly.accepted
+                  << " accepted of " << assembly.attempts << " trials, " << assembly.rejected
+                  << " refused)"
+                  << (assembly.complete() ? "; the lattice is complete." : "; the lattice is not complete.")
+                  << std::endl;
+        if (mesh.param.proteinAssemblyImplicitMaxStep > 0.0 && assembly.implicitSteps > 0) {
+            std::cout << "[run_dynamics_flat] Implicit lattice step: " << assembly.cappedSteps << " of "
+                      << assembly.implicitSteps << " steps stopped at proteinAssemblyImplicitMaxStep = "
+                      << mesh.param.proteinAssemblyImplicitMaxStep << " nm." << std::endl;
+        }
+        if (assembly.implicitSteps > 0) {
+            std::cout << "[run_dynamics_flat] Implicit lattice solve: preconditioner "
+                      << mesh.param.proteinAssemblyImplicitPreconditioner << ", built " << assembly.factorBuilds
+                      << " times, " << assembly.negativeCurvatureStops << " solves stopped on negative curvature; "
+                      << assembly.solverCeilingHits << " solves stopped at "
+                      << "proteinAssemblyImplicitMaxIterations = " << mesh.param.proteinAssemblyImplicitMaxIterations
+                      << " without converging." << std::endl;
+        }
     }
 
     // Output Energy and meanforce

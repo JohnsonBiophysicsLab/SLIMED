@@ -775,6 +775,9 @@ protected:
     {
         configure_sheet(param, 64.0, 8.0);
         param.isEnergyHarmonicBondIncluded = true;
+        // This suite covers the bond to the nearest control point; the
+        // default, the bond to the limit surface, has tests/test_surface_binding.cpp.
+        param.scaffoldingBindingSite = "vertex";
         mesh.reset(new ScafCovMesh(param));
         mesh->setup_flat();
         a = nearest_interior_vertex(*mesh, -4.0, 4.0);

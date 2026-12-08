@@ -77,6 +77,10 @@ proteinAssemblyLatticeIntegrator = euler  # or implicit: one linearly implicit s
 proteinAssemblyImplicitTolerance = 1e-4   # relative residual of the implicit step's CG solve
 proteinAssemblyImplicitNewtonIterations = 1
 proteinAssemblyImplicitMaxStep = 0        # nm one implicit step may move a subunit; 0 = no cap (section 11.2)
+proteinAssemblyImplicitPreconditioner = factor   # or none: the plain CG solve of before 2026-12-04 (section 13)
+proteinAssemblyImplicitRefreshIterations = 60    # CG iterations a stale factor may cost before it is rebuilt
+proteinAssemblyImplicitMaxIterations = 200       # ceiling of one CG solve; solves that reach it are counted and reported
+proteinAssemblyLatticeEnergy = kernel            # or mesh: where the reported lattice energy comes from (section 14)
 proteinAssemblyInterfaceDistance = 1.5    # nm from a COM to its interface along a bond (bonded)
 scaffoldingFileName = data/sample_csv/GagR50S_45.csv
 scaffoldingBondLength = 9.0               # lbond, nm (new key; the default is what Parameters.hpp held)
@@ -1407,6 +1411,224 @@ proportional to `Y`), and with `B` from the bond list:
 the intact caps keep above the model and does nothing for the caps cracked to the rim, which move
 further below. The overall rms does not improve, so the figures and tables of 12.4 and 12.5 are
 left as they are.
+
+## 13. A preconditioner for the implicit lattice solve (2026-12-04)
+
+The conjugate gradients of section 9 take about `4.7 sqrt(1 + mobility * k * dt)` iterations, each
+a lattice force evaluation: 46 a step on the NERDSS lattice at `gagK*` = 1000 and dt 0.06 us, 155
+at `gagKtheta` = 10^4, and at dt 0.24 us the stiff lattice needs more than the 200 the code
+allowed and stopped there without a word (`docs/integrator_options.md`, sections 2.2 and 3.2).
+`proteinAssemblyImplicitPreconditioner = factor`, now the default, brings the count to 3 to 5 at
+any stiffness and step.
+
+**The factor.** `P = I + dt S H+ S`, with `H+` the sum over the active bonds of their 12 x 12
+Hessians (central differences of the closed-form kernel in the bond's twelve coordinates, `h` =
+1e-5, symmetrized) with the negative eigenvalues removed. On run frames nearly every bond has one
+(-52 to -104 against a largest one of 3.9e4 to 4e5), from the forces it carries; without them
+`P >= I` and the factorization cannot fail. `P = L L^T` is a sparse Cholesky factorization in 6 x 6 blocks,
+one node per subunit and one edge per bond, eliminated in minimum-degree order
+(`include/dynamics/Block_cholesky.hpp`: no new dependency; GSL has no sparse direct solver).
+`ProteinAssembly::build_lattice_factor()` builds it.
+
+**When it is rebuilt.** When a subunit is added, when dt changes, and when it has aged: the count
+of the first solve after a build is remembered, and once later solves have together taken
+`proteinAssemblyImplicitRefreshIterations` (60) more iterations than they would have at that
+count, the next step builds a new one. A build costs about 35 preconditioned iterations (in a
+run that builds every 27 steps the builds are 3.7 % of the step and the 4.8 iterations of each
+solve 14 %), so the rule spends on building about what the stale factor has cost. A stale factor
+that has cost one solve the whole budget is replaced inside that solve, which starts again.
+
+**The operator had to be made symmetric.** The torque is the derivative of the energy for a
+rotation composed onto the subunit's current frame, the unknown is a rotation vector from the
+start frame, and the two differ at first order: the directional difference of the force that
+serves as `H v` is `H_c v + (1/2) T x v` on each subunit's rotation, with `H_c` the symmetric
+Hessian and `T` the torque on the subunit. In a strained lattice `T` is not small, the operator
+is not symmetric, and conjugate gradients are not entitled to converge on it. The plain iteration
+does anyway, slowly; the preconditioned one stopped gaining at a relative residual of 3e-5 on a
+shaken 25-mer and ran to the ceiling. With the factor the product therefore has that term taken
+out (`relax_implicit()`), and the same solve reaches 1e-11 in 7 iterations. As a Jacobian of the
+backward-Euler residual the symmetric operator is off by a term of relative size the lattice's
+strain, so a single Newton iteration, the default, gives a step that differs from the plain
+solver's by about that (2 % of the step on the test lattice, where one iteration of either
+solver is 46 % from the converged step), and Newton iterated to convergence gives the same step
+to 1e-7 of itself. `proteinAssemblyImplicitPreconditioner = none` keeps the solve of before,
+arithmetic unchanged: its runs are byte-identical to those of the earlier binary (table).
+
+**Negative curvature** ends the solve as before, with what was gained; if that is nothing, the
+step is the positive model's, `P y = rhs`, within the cap, in place of the plain solver's
+steepest descent. The preconditioned iteration meets it more often (41 against 11 of 24 000
+solves at `gagKtheta` = 10^4), because it reaches every direction in a few iterations. A first
+version also stopped where the curvature along a search direction fell under a tenth of the
+factor's: that left the stiff lattice under-relaxed under thermal forcing (lattice energy 1345
+against 352 pN nm) and was removed; the blow-up it guarded against came from the antisymmetric
+term.
+
+**The ceiling** is `proteinAssemblyImplicitMaxIterations` (200), and a solve that reaches it is
+counted. The run ends with, for example,
+
+```
+[run_dynamics_flat] Implicit lattice solve: preconditioner factor, built 901 times, 41 solves stopped on negative curvature; 0 solves stopped at proteinAssemblyImplicitMaxIterations = 200 without converging.
+```
+
+**Measured** on the time-step ladder of `docs/integrator_options.md` (NERDSS lattice grown to 751
+subunits in 24 000 steps on the clamped 300 nm sheet, one subunit every 32 steps, cap 0.1 nm; `t_`
+thermal, `z_` T -> 0; one thread each, four runs at a time on the Mac; energies over the last
+third; `analysis/integrator_study/precond_compare.py`, table in `precond_compare.md`):
+
+| run | solver | CG / step | factor builds | stopped on negative curvature | stopped at the ceiling | steps at the cap | wall (s) | E_bend | E_bond | E_lattice (pN nm) | lattice radius (nm) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `t_K1000_dt0.06` | none | 44.1 | | 0 | 0 | 1.9 % | 275 | 549 | 138.8 | 519.9 | 85.77 |
+| | factor | 3.3 | 791 | 0 | 0 | 1.7 % | 178 | 549 | 138.7 | 518.3 | 85.73 |
+| `t_Kth1e4_dt0.06` | none | 142.3 | | 11 | 0 | 1.3 % | 531 | 698 | 319.8 | 352.4 | 75.44 |
+| | factor | 4.4 | 901 | 41 | 0 | 1.3 % | 184 | 697 | 319.4 | 352.8 | 75.42 |
+| `t_Kth1e4_dt0.24` | none | 182.0 | | 11 | 5215 of 6000 | 7.8 % | 179 | 731 | 340.3 | 405.9 | 76.32 |
+| | none, ceiling 2000 | 281.6 | | 11 | 0 | 7.8 % | 231 | 731 | 340.4 | 405.8 | 76.32 |
+| | factor | 4.7 | 749 | 64 | 0 | 7.9 % | 79 | 729 | 337.8 | 412.0 | 76.22 |
+| `z_K1000_dt0.06` | none | 36.1 | | 0 | 0 | 1.6 % | 270 | 336 | 79.8 | 375.4 | 81.30 |
+| | factor | 3.4 | 827 | 0 | 0 | 1.4 % | 202 | 336 | 79.7 | 373.9 | 81.26 |
+| `z_Kth1e4_dt0.06` | none | 114.4 | | 8 | 0 | 1.0 % | 499 | 522 | 209.7 | 236.7 | 73.06 |
+| | factor | 4.2 | 905 | 33 | 0 | 1.0 % | 203 | 522 | 209.5 | 237.3 | 73.05 |
+| `z_Kth1e4_dt0.24` | none | 185.2 | | 8 | 5214 of 6000 | 5.8 % | 162 | 528 | 214.9 | 278.1 | 73.25 |
+| | none, ceiling 2000 | 255.8 | | 7 | 0 | 5.8 % | 214 | 528 | 214.9 | 278.1 | 73.24 |
+| | factor | 4.6 | 749 | 58 | 0 | 6.4 % | 69 | 525 | 212.4 | 284.8 | 73.16 |
+
+- **`none` is the solver of before.** The assembly logs of all six `none` runs are byte-identical
+  to those the binary of 2026-12-03 wrote for the same inputs.
+- **Iterations: 3.3 to 4.7 a step in place of 36 to 185**, the same at both stiffnesses and both
+  steps. At dt 0.24 us the plain solve reached the old ceiling in 87 % of its steps; with the
+  ceiling at 2000 it takes 256 to 282 iterations and gives the same energies, so those stops did
+  no visible harm.
+- **Energies.** At 0.06 us the two solvers agree to 0.1 % in the bending and bond energies and
+  0.1 to 0.4 % in the lattice energy, thermal and cold alike (the thermal pairs share their noise
+  and stay on the same trajectory). At 0.24 us the lattice energy is 1.5 to 2.4 % higher with the
+  factor and the bond energy 0.7 to 1.2 % lower, against a step error of the scheme itself of
+  +20 % in the lattice energy at that step (`ladder_table.md`). Iterating Newton
+  (up to three, two taken) closes none of that gap: the cold run at 0.24 us gives 277.7 with the
+  plain solve and 284.7 with the factor. What is left is, I think, the 6 % of steps cut at the
+  cap and the 1 % ended on negative curvature, where the two iterations stop at different points
+  of the same model; I did not test that separately. At the last frame the order is the other
+  way round (403 against 410), so the difference is in the transients after each addition, not a
+  drift.
+- **Wall-clock**, at 375 subunits on average and one thread: 1.3 to 1.5 times faster at `gagK*` =
+  1000, 2.5 to 2.9 times at `gagKtheta` = 10^4 and 0.06 us, 2.3 times at 0.24 us (2.9 to 3.1
+  against the plain solve that converges). Four runs shared the machine, so these are good to
+  about 10 %.
+- **What a step is made of now** (`sample`, `t_Kth1e4_dt0.06` with the factor at 525 to 575
+  subunits, to compare with the profile of `docs/integrator_options.md` section 2.2):
+  `relax_implicit` 18 % (it was 45 %), of which the builds are 3.7 % and the block solves 2.6 %;
+  `Mesh::calculate_scaffolding_energy_force`, which runs twice a step, 56 %, of which the lattice
+  energy is 40 % and `std::vector<Matrix>` assignment 8 %. The lattice solve is no longer the
+  largest part of a step; the Mesh's own lattice energy is.
+
+- **On the periodic fluid tile** (`f_Kth1e4_dt0.06` of the same ladder: flips, elastic box,
+  `gagKtheta` = 10^4; `precond_fluid.md`) the `none` run is byte-identical to the earlier
+  binary's as well; the factor takes 4.4 iterations a step against 142.8 and 977 s against
+  1296 s. The trajectories part at the first flip decided differently, so the energies agree
+  only within the scatter between such runs: bending 1715 against 1720, bond 259 against 265,
+  lattice 208 against 199 pN nm.
+
+**A factor that ages.** In the ladder a subunit arrives every 32 steps, so the factor is never
+old. To see it age, a 796-mer at `gagK*` = 10^4 was grown in 3975 steps on the thermal clamped
+sheet and run 16 000 steps more (`~/slimed_runs/integrator_study/precond_aging`,
+`precond_aging.md`; averages after 300 us):
+
+| solver | CG / step | factor builds | wall (s) | E_bend | E_bond | E_lattice (pN nm) |
+|---|---|---|---|---|---|---|
+| none | 184.1 | | 1248 | 838 | 392.1 | 313.2 |
+| factor, never rebuilt for age | 9.8, rising from 2.9 to 11.2 | 795 | 681 | 838 | 392.0 | 313.2 |
+| factor, refresh budget 60 (the default) | 3.3 | 1125 | 655 | 838 | 392.0 | 313.2 |
+| factor, refresh budget 0 | 3.2 | 8550 | 773 | 838 | 392.0 | 313.2 |
+
+A factor 16 000 steps old still solves in 11 iterations, so nothing depends on the rule; the
+default rebuilds every 49 steps here and is the cheapest of the three by a small margin. The
+four runs agree in every energy to 0.03 %.
+
+Tests: `BlockCholesky.*` (six: a ring with chords against the dense solve, the order and the fill
+of a chain, accumulation and re-use, the identity, a matrix that is not positive definite,
+misuse) and `ProteinAssembly.TheImplicitPreconditionerKeysParse`,
+`ThePreconditionedImplicitStepIsTheSameStepInFewerIterations`,
+`TheFactorIsKeptWhileItIsGoodAndRebuiltWhenTheLatticeGrows`,
+`AStaleFactorIsRebuiltOnceItHasCostTheRefreshBudget`,
+`ASolveStoppedAtTheIterationCeilingIsCounted`. The full suite passes (474 tests).
+
+## 14. The lattice energy off the per-step path (2026-12-04)
+
+With the solve preconditioned, more than half of a one-thread step at 550 subunits was
+`Mesh::calculate_scaffolding_energy_force`, which every step runs twice: in the full evaluation
+and in the bond-force refresh after the lattice has moved. Most of it was not the bond but the
+lattice's internal energy (`calculate_gag_scaffolding_internal_energy`, 40 % of the step), which
+walks every interaction through string-keyed lookups and `Matrix` temporaries and costs about 13
+lattice force evaluations a call, and the reallocation of the per-point force vectors (8 %). The
+lattice energy drives nothing in a dynamics run: it is a column of `EnergyForce.csv` and of the
+assembly log and a part of `E_Total`. Three changes:
+
+- **The Mesh remembers the lattice energy.** The no-argument
+  `calculate_gag_scaffolding_internal_energy()` keeps its last result together with the state it
+  belongs to: the stiffnesses and mode flags, a counter and a checksum for the reference
+  geometry, and every active subunit's position and rotation, compared bit for bit. A step asks
+  twice for the same lattice (the refresh after the lattice step, then the next full evaluation),
+  so the second call returns the first's number and computes nothing. Nothing is tracked by hand:
+  whatever moves a subunit, activates one, changes a stiffness or rebuilds the lattice is seen in
+  the key (`Mesh::LatticeEnergyMemo`, `gag_scaffolding_energy_key()`). The overloads that take
+  the points as an argument always compute.
+- **The kernel gives the Mesh the energy** (`proteinAssemblyLatticeEnergy = kernel`, the
+  default). Each time the assembly leaves the lattice in a new state
+  (`ProteinAssembly::refresh_bond_forces()`), one pass of the closed-form kernel gives its energy,
+  for the cost of one force evaluation, and hands it to the Mesh
+  (`Mesh::set_gag_scaffolding_internal_energy()`); the Mesh's own routine then does not run in a
+  step at all. It is the same function, equal to the Mesh's to 1e-9 of itself
+  (`ProteinAssembly.AnalyticLatticeForcesMatchCentralDifferences`). `mesh` keeps the Mesh's own
+  number.
+- **The per-point force vectors are zeroed and copied in place** instead of being assigned,
+  which freed and allocated a `Matrix` per subunit of the whole lattice twice a step; and
+  `ProteinAssembly::poses()` reads the matrices' storage instead of calling a checked accessor
+  per entry (9 % of a step once the rest was gone).
+
+**Identity** (`t_K1000_dt0.06` and `t_Kth1e4_dt0.06` of the ladder with the factor, against the
+runs of section 13; `~/slimed_runs/integrator_study/energy_path`). With `mesh` every output file
+is byte-identical: energies, assembly log, protein frames, vertices, mesh and surface points.
+With `kernel` the trajectory and the assembly log are byte-identical and `EnergyForce.csv`
+differs in the lattice-energy column in 1 and 6 of 24 001 rows, by at most 1e-11 pN nm: the
+lattice of two subunits at zero energy, where one routine prints 2.8e-18 and the other 2.2e-13.
+
+**Wall-clock**, same conditions as section 13 (four runs at a time, one thread each):
+
+| run | plain CG (before section 13) | factor | factor, energy remembered (`mesh`) | factor, `kernel` |
+|---|---|---|---|---|
+| `t_K1000_dt0.06` | 275 s | 178 s | 120 s | 91 s |
+| `t_Kth1e4_dt0.06` | 531 s | 184 s | 125 s | 96 s |
+
+On the periodic fluid tile (`f_Kth1e4_dt0.06`: flips, elastic box) the same holds: with `mesh`
+all eight output files, the flip log and the box log among them, are byte-identical to the run
+before the change; with `kernel` all but `EnergyForce.csv`, whose lattice-energy column differs
+in 30 of 24 001 rows by at most 1e-8 pN nm. That run takes 1296 s with plain CG, 977 s with the
+factor, 881 s with the energy remembered and 850 s with the kernel energy: at 750 subunits the
+flips and the irregular-patch kernels are most of it.
+
+**What a step is made of now** (`sample`, `t_Kth1e4_dt0.06`, factor and kernel, 525 to 600
+subunits): `relax_implicit` 32 % (of which the factor builds, one every 27 steps in this ladder,
+7 %); the surface bond, twice a step, 15 %; the membrane's face kernels 12 % and its step 7 %;
+additions 9 % (every 32 steps here, every 1233 in production); the kernel pass for the energy
+about 2 %; the key of the remembered energy 3.5 %. The Mesh's lattice-energy routine is gone
+from the profile.
+
+Tests: `ProteinAssembly.TheLatticeEnergyKeyParsesAndIsTheKernelByDefault`,
+`TheLatticeEnergyIsRememberedOnlyForTheSameLattice` (a point moved by 1e-9 nm, a subunit turned
+by 1e-9 rad, a subunit taken out and put back, a stiffness, a rest length: each is noticed and
+the energy is the routine's; a full evaluation after a lattice step computes nothing),
+`TheKernelGivesTheMeshItsLatticeEnergyAndTheSameTrajectory` (the Mesh's routine never runs, the
+reported energy is the kernel's, the lattice goes the same way to the last bit as with `mesh`).
+The full suite passes (477 tests).
+
+**At production size (2026-12-05).** `docs/integrator_options.md` section 9.6: the two
+production inputs with lattices of 250 to 3761 subunits, four threads, the old solve
+(`none`, `mesh`) against the defaults in one binary. A step in the steady lattice goes from
+14.5 to 4.3 ms at 1000 subunits on the clamped sheet and from 50.7 to 16.6 ms on the fluid
+tile (caps of the NERDSS lattice), from 42.7 to 15.5 ms and from 120.8 to 31.0 ms at 3761 (flat
+lattices of the same network); 2.8 to 3.5 iterations a step at every size. Timed on the Mac;
+the Rockfish set (`analysis/integrator_study/timing_cluster.sh`) has not run. A run that adds a
+subunit more often than about every 5 steps is slower with the factor, which is rebuilt at
+every addition.
 
 ## 6f. The 1 s runs (finished 2026-11-07 and 2026-11-08)
 
