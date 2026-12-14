@@ -266,8 +266,11 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
             runs[f"ref1e-3_{name.split('_')[-1]}"] = z[name]
     out = root / "analysis"
     out.mkdir(exist_ok=True)
-    plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 150, "font.size": 9, "axes.spines.top": False,
-                         "axes.spines.right": False, "legend.frameon": False})
+    plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 150, "font.family": "Arial", "font.size": 13, "mathtext.fontset": "custom",
+                         "mathtext.rm": "Arial", "mathtext.it": "Arial:italic", "mathtext.bf": "Arial:bold",
+                         "axes.labelsize": 14, "xtick.labelsize": 12, "ytick.labelsize": 12, "legend.fontsize": 11,
+                         "figure.facecolor": "#ffffff", "axes.facecolor": "#ffffff", "savefig.facecolor": "#ffffff",
+                         "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False})
     fluid_of = lambda r: "nu0.5" if r["flips"] else "frozen"
     lines = []
 
@@ -302,7 +305,7 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
                     f"{', '.join(f'{t:.3g}' for t in sorted(g['times']))} |")
     lines += ["## Survival, seeds pooled", "", *rows, ""]
 
-    fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=True)
     for ax, fluid in zip(axes, ("frozen", "nu0.5")):
         for (var, fl_, l, dt), g in groups.items():
             if fl_ != fluid or var not in ("", "zonly"):
@@ -321,14 +324,15 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
         ax.plot(ll, 0.0025 * (ll / 5) ** 2, "k:", lw=0.8, label=r"$\propto l^2$")
         ax.plot(ll, 0.0025 * (ll / 5), "k--", lw=0.8, label=r"$\propto l$")
         ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("lFace (nm)")
-        plain_ticks(ax, x=(3.33, 5, 10, 20), y=(0.001, 0.002, 0.005, 0.01, 0.02, 0.05))
-        ax.set_title({"frozen": "frozen mesh", "nu0.5": "fluid mesh, ν = 0.5 /edge/µs"}[fluid], fontsize=9)
-    axes[0].set_ylabel("timeStep (µs)")
-    axes[0].scatter([], [], marker="^", color="0.5", label="height-only dynamics")
+        plain_ticks(ax, x=(3.33, 5, 10, 20), y=(0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1))
+        ax.text(0.97, 0.04, {"frozen": "fixed mesh", "nu0.5": "fluid mesh"}[fluid], transform=ax.transAxes,
+                ha="right", va="bottom", fontsize=13)
+    axes[0].set_ylabel("Time step (µs)")
+    axes[0].scatter([], [], marker="^", color="0.5", label="height-only")
     sm = plt.cm.ScalarMappable(cmap="magma", norm=matplotlib.colors.LogNorm(1, 1000))
-    fig.colorbar(sm, ax=axes, shrink=0.8, label="mean time to divergence (µs)")
-    axes[0].scatter([], [], color="C2", label="no divergence (size: seeds)")
-    axes[0].legend(fontsize=7, loc="upper left")
+    fig.colorbar(sm, ax=axes, shrink=0.8, label="Time to divergence (µs)")
+    axes[0].scatter([], [], color="C2", label="stable")
+    axes[0].legend(loc="upper left")
     fig.savefig(out / "stability_map.png", bbox_inches="tight"); plt.close(fig)
 
     # ---- 2. the time step ------------------------------------------------------------
@@ -354,7 +358,7 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
         if ref is None or "S" not in ref or len(ser) < 2:
             continue
         cmap = plt.get_cmap("viridis")
-        fig, axes = plt.subplots(1, 3, figsize=(13, 3.6))
+        fig, axes = plt.subplots(1, 3, figsize=(15, 4.6))
         edges = np.geomspace(ref["q"].min() * 0.999, ref["q"].max() * 1.001, 12)
         dts = [r["dt"] for _, r in ser]
         for n, r in ser:
@@ -371,13 +375,13 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
             if "msd" in r:
                 axes[2].loglog(r["msd_t"], r["msd"], "-", color=c, lw=1)
         axes[0].axhline(1, color="k", lw=0.6)
-        axes[0].set_xscale("log"); axes[0].set_xlabel("q (1/nm)"); axes[0].set_ylabel(f"⟨|h_q|²⟩ / reference (dt {ref['dt']:g})")
-        axes[0].set_title(f"{fluid}: static spectrum against dt {ref['dt']:g}", fontsize=9)
+        axes[0].set_xscale("log"); axes[0].set_xlabel("q (nm$^{-1}$)"); axes[0].set_ylabel(r"$\langle|h_q|^2\rangle$ / reference")
+        axes[0].legend()
+        axes[1].axhline(1, color="k", lw=0.6); axes[1].set_xscale("log"); axes[1].set_xlabel("q (nm$^{-1}$)")
+        axes[1].set_ylabel("Γ(q) / reference")
+        axes[2].set_xlabel("Lag (µs)"); axes[2].set_ylabel("In-plane MSD (nm²)")
         plain_ticks(axes[0], x=(0.07, 0.1, 0.2, 0.3, 0.5, 0.7)); plain_ticks(axes[1], x=(0.12, 0.15, 0.2, 0.25))
-        axes[0].legend(fontsize=7)
-        axes[1].axhline(1, color="k", lw=0.6); axes[1].set_xscale("log"); axes[1].set_xlabel("q (1/nm)")
-        axes[1].set_ylabel("Γ(q) / reference"); axes[1].set_title("relaxation rate", fontsize=9)
-        axes[2].set_xlabel("lag (µs)"); axes[2].set_ylabel("in-plane MSD (nm²)"); axes[2].set_title("vertex in-plane MSD", fontsize=9)
+        plain_ticks(axes[2], x=(1, 10, 100), y=(2, 3, 4, 6, 10, 20, 40))
         fig.tight_layout(); fig.savefig(out / f"dt_{fluid}.png"); plt.close(fig)
         stat_rows += [stat_row(n, r) for n, r in ser]
 
@@ -392,7 +396,7 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
         # Compared at the same |q|, on the modes that equilibrate inside the window
         # (q >= Q_COMPARE; the slower ones are under-sampled and their block errors
         # too small), as the bending rigidity each mode reads with sigma = 0.
-        fig, axes = plt.subplots(1, 3, figsize=(13, 3.7))
+        fig, axes = plt.subplots(1, 3, figsize=(15, 4.7))
         cmap = plt.get_cmap("plasma")
         ls_ = [l for l, _, _ in sel]
         qedges = np.geomspace(Q_COMPARE, 2.0, 14)
@@ -402,7 +406,7 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
             k_app = KBT / (r["area"] * r["S"] * r["q"] ** 4)
             k_err = k_app * r["S_err"] / r["S"]
             sh = shells(r["q"], k_app, k_err, qedges)
-            axes[0].errorbar(sh[:, 0], sh[:, 1], sh[:, 2], fmt="o-", ms=3, lw=1, color=c, label=f"l {l:.3g}")
+            axes[0].errorbar(sh[:, 0], sh[:, 1], sh[:, 2], fmt="o-", ms=3, lw=1, color=c, label=f"{l:.3g} nm")
             if r is not ref:
                 kr = np.interp(np.log(sh[:, 0]), np.log(kref[:, 0]), kref[:, 1])
                 axes[1].plot(sh[:, 0] * r["d_face"], sh[:, 1] / kr, "o-", ms=3, lw=1, color=c)
@@ -412,19 +416,16 @@ def report(root, ref_dt_name, ref_mesh_name, extra_refs):
                 sh = shells(r["q"][ok], r["gamma"][ok] / a_vertex, np.zeros(ok.sum()), np.geomspace(0.05, 0.5, 9))
                 axes[2].plot(sh[:, 0], sh[:, 1], "o-", ms=3, lw=1, color=c)
         qq = np.geomspace(0.05, 0.5, 20)
-        axes[2].plot(qq, ref["kc_in"] * qq ** 4 / KBT * ref["D"], "k:", lw=0.8, label="D κ_in q⁴ / k_BT")
+        axes[2].plot(qq, ref["kc_in"] * qq ** 4 / KBT * ref["D"], "k:", lw=0.8, label=r"$D\kappa q^4/k_BT$")
         axes[0].axhline(ref["kc_in"], color="k", lw=0.6)
-        axes[0].set_xscale("log"); axes[0].set_ylim(50, 200); axes[0].set_xlabel("q (1/nm)")
-        axes[0].set_ylabel("k_BT / (A ⟨|h_q|²⟩ q⁴)  (pN·nm)"); axes[0].legend(fontsize=7, ncol=2)
-        axes[0].set_title(f"{fluid}: apparent κ_c per mode (σ = 0)", fontsize=9)
+        axes[0].set_xscale("log"); axes[0].set_ylim(50, 200); axes[0].set_xlabel("q (nm$^{-1}$)")
+        axes[0].set_ylabel("Apparent κ (pN·nm)"); axes[0].legend(ncol=2)
         for y in (1.05, 1.10):
             axes[1].axhline(y, color="0.7", lw=0.6, ls="--")
         axes[1].axhline(1, color="k", lw=0.6); axes[1].set_xscale("log"); axes[1].set_xlabel("q · lFace")
-        axes[1].set_ylabel(f"apparent κ_c / finest mesh (l {ref['l_face']:.3g}) at the same q")
-        axes[1].set_title("discretization error", fontsize=9)
-        axes[2].set_xscale("log"); axes[2].set_yscale("log"); axes[2].set_xlabel("q (1/nm)")
-        axes[2].set_ylabel("Γ(q) / a  (1/(µs·nm²)), a = area per vertex"); axes[2].legend(fontsize=7)
-        axes[2].set_title("relaxation rate per area per vertex", fontsize=9)
+        axes[1].set_ylabel("κ / finest mesh")
+        axes[2].set_xscale("log"); axes[2].set_yscale("log"); axes[2].set_xlabel("q (nm$^{-1}$)")
+        axes[2].set_ylabel(r"Γ(q) / area per vertex (µs$^{-1}$ nm$^{-2}$)"); axes[2].legend()
         plain_ticks(axes[0], x=(0.15, 0.2, 0.3, 0.5, 1.0)); plain_ticks(axes[1], x=(0.5, 1, 2, 3, 5))
         plain_ticks(axes[2], x=(0.1, 0.2, 0.3))
         fig.tight_layout(); fig.savefig(out / f"mesh_{fluid}.png"); plt.close(fig)
