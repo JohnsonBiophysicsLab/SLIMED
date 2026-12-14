@@ -2,6 +2,7 @@
 """Slide figures: the flattenability sample against the largest-inscribed-circle rule.
 
     python flattenability_circle_rule_slides.py <sample dir> <out dir> [--rule disc|area] [--from-us 1500]
+                                                [--lattice-energy full|beff]
 
 The rule replaces the network flattening energy of flattenability_theory_slides.py by that of
 the largest circle that fits in the lattice's footprint without crossing a free edge (rim or
@@ -13,6 +14,10 @@ flattenability.EDGE_OFFSET, 1.4 nm, outside the outermost nodes):
 
 and e_flat = Y c0^4 Psi / 2 with Y the 2D Young modulus of the intact network.  Everything
 else in the model is unchanged (bare bending 0.433 K, membrane bending, frame tension).
+
+--lattice-energy beff replaces the lattice's two terms by the single one they reduce to near the
+designed curvature, 2 B_eff A (c - c0)^2 with B_eff = B + Y c0^2 Psi / A, in every line of every
+figure; the files get the suffix _beff.
 
   circle_<rule>_stiffness_height.png  lattice height against K: thick lines the rule, thin lines
                                       the bond-network theory, points the runs.  The rule gives
@@ -52,7 +57,10 @@ def main():
     p.add_argument("outdir")
     p.add_argument("--rule", choices=("disc", "area"), default="disc")
     p.add_argument("--from-us", type=float, default=1500.0)
+    p.add_argument("--lattice-energy", choices=("full", "beff"), default="full")
     a = p.parse_args()
+    harmonic = a.lattice_energy == "beff"
+    suffix = "_beff" if harmonic else ""
     lattices = os.path.join(a.sample, "lattices")
     with open(os.path.join(a.sample, "manifest.csv")) as handle:
         manifest = list(csv.DictReader(handle))
@@ -75,10 +83,11 @@ def main():
 
     def model(name, K, e_flat):
         c = ctx(name)
-        return S.predict(e_flat, K, K, kc, c["area"], 1.0 / c["lat"].R, tension)[0]
+        return S.predict(e_flat, K, K, kc, c["area"], 1.0 / c["lat"].R, tension, harmonic)[0]
 
     from matplotlib.lines import Line2D
     label = "Largest circle" if a.rule == "disc" else "Largest circle, whole area"
+    theory = f"Theory, {label.lower()}" + (r", $\mathregular{B_{eff}}$ only" if harmonic else "")
 
     # ---- height against stiffness
     stiff = [r for r in recs if r["axis"] == "stiffness"]
@@ -110,12 +119,12 @@ def main():
         ax.set_yticks(range(0, 13, 2))
         ax.set_ylabel("Lattice height (nm)")
         if only:
-            handles.append(Line2D([], [], color=MUTED, lw=width, label=f"Theory, {label.lower()}"))
+            handles.append(Line2D([], [], color=MUTED, lw=width, label=theory))
         else:
             ax.text(0.0, 1.02, f"thick lines: {label.lower()}   thin lines: bond network", transform=ax.transAxes, fontsize=19,
                     color=MUTED, ha="left", va="bottom")
         ax.legend(handles=handles, loc="lower right", **dict(T.LEGEND, fontsize=19, labelspacing=0.3, borderaxespad=0.15))
-        H.save(fig, os.path.join(a.outdir, f"circle_{a.rule}{'_only' if only else ''}_stiffness_height.png"))
+        H.save(fig, os.path.join(a.outdir, f"circle_{a.rule}{'_only' if only else ''}_stiffness_height{suffix}.png"))
         plt.close(fig)
 
     # ---- crack state at K = 100: the rule's prediction for each lattice against its run
@@ -124,7 +133,11 @@ def main():
     es = np.linspace(0, 1.06, 60)
     ax.plot(es, [model("intact", 100.0, e * e0) for e in es], color=MUTED, lw=1.6, zorder=3)
     state = {r["lattice"]: r for r in recs if r["K"] == 100.0 and r["monomers"] == full["monomers"]}
-    print(f"rule {a.rule}; Y = {young:.3f} k")
+    print(f"rule {a.rule}; Y = {young:.3f} k; lattice energy {a.lattice_energy}")
+    if harmonic:
+        for key, _, _, _ in H.SERIES:
+            c = ctx(key)
+            print(f"  B_eff / K  {key:10s} {0.433 + 2 * rule_energy(key)[0] * c['lat'].R ** 2 / c['area']:.3f} nm^2")
     print(f"{'lattice':12s}  W (nm)  e_rule  e_net  rule/net   c/c0: rule  network  run")
     for name, r in state.items():
         e_rule, width = rule_energy(name)
@@ -157,7 +170,7 @@ def main():
                                 Line2D([], [], color=MUTED, lw=1.6, label="Bond network")],
                        loc="lower right", **dict(T.LEGEND, labelspacing=0.3, borderaxespad=0.15))
     ax.text(0.0, 1.02, "K = 100", transform=ax.transAxes, fontsize=19, color=MUTED, ha="left", va="bottom")
-    H.save(fig, os.path.join(a.outdir, f"circle_{a.rule}_crack_state.png"))
+    H.save(fig, os.path.join(a.outdir, f"circle_{a.rule}_crack_state{suffix}.png"))
     plt.close(fig)
 
     # the stiffness series in numbers

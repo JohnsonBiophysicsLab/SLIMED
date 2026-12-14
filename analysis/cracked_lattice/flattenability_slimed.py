@@ -85,8 +85,13 @@ def read_params(run):
     return params
 
 
-def model_energy(e_flat, k_sigma, k_theta, area, c0):
+def model_energy(e_flat, k_sigma, k_theta, area, c0, harmonic=False):
+    """Lattice energy against x = c / c0.  harmonic: the stretching term expanded about x = 1,
+    (1 - x^2)^2 -> 4 (1 - x)^2, which leaves one bending term 2 B_eff A c0^2 (1 - x)^2 with
+    B_eff = 0.433 k_theta + 2 k_sigma e_flat / (A c0^2)."""
     bend = 2 * 0.433 * k_theta * area * c0 ** 2
+    if harmonic:
+        return lambda x: (bend + 4 * k_sigma * e_flat) * (1 - x) ** 2
     return lambda x: bend * (1 - x) ** 2 + k_sigma * e_flat * (1 - x * x) ** 2
 
 
@@ -95,11 +100,12 @@ def cap_excess(area, c0, x=1.0):
     return (area * c0 * x) ** 2 / (4 * np.pi)
 
 
-def predict(e_flat, k_sigma, k_theta, kc, area, c0, tension=None):
+def predict(e_flat, k_sigma, k_theta, kc, area, c0, tension=None, harmonic=False):
     """Minimum of the model energy: x = c / c0 and the lattice energy there (pN nm).
-    tension = (sigma0, slope) adds the work against the sheet's frame tension."""
+    tension = (sigma0, slope) adds the work against the sheet's frame tension; harmonic as in
+    model_energy."""
     from scipy.optimize import minimize_scalar
-    lattice = model_energy(e_flat, k_sigma, k_theta, area, c0)
+    lattice = model_energy(e_flat, k_sigma, k_theta, area, c0, harmonic)
     mem = 2 * kc * area * c0 ** 2
     sigma0, slope = tension if tension is not None else (0.0, 0.0)
     full = cap_excess(area, c0)
