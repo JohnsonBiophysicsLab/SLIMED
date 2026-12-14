@@ -1,0 +1,70 @@
+# Example: a 45-monomer Gag lattice assembling under a clamped 100 nm membrane, bonded mode.
+#
+# The lattice (data/sample_csv/GagR50S_45.csv, a cap of a 50 nm sphere, 4 nm
+# between neighbours) starts from its apex monomer bonded 9 nm below the flat
+# membrane and gains one lattice neighbour of the cluster every 500 iterations
+# (0.5 us), the one nearest the cluster's centroid, until all 45 are in. The
+# membrane runs its usual Brownian dynamics throughout; the proteins relax
+# deterministically down the force on them. See docs/protein_assembly.md for
+# the two modes and what these runs show.
+#
+# Run it from its own directory as input.params (the scaffolding path below is
+# relative to the repository root, so either launch there or make it absolute):
+#
+#   mkdir -p ~/slimed_runs/assembly_bonded && cp data/example/protein_assembly_bonded.params \
+#       ~/slimed_runs/assembly_bonded/input.params && cd ~/slimed_runs/assembly_bonded
+#   ~/Workspace/SLIMED/build/bin/membrane_dynamics
+#   ~/anaconda3/bin/python ~/Workspace/SLIMED/analysis/protein_assembly_analysis.py .
+#
+# Beside the trajectory it writes inputassembly.csv (counts, energies and the
+# cluster's centroid per frame) and inputproteins.csv (every assembled
+# monomer's position, normal and bonded vertex per frame).
+boundaryType = Mixed
+boundaryTypeX = Fixed
+boundaryTypeY = Fixed
+fixedBoundaryRings = 2
+surfaceSolver = iterative
+lFace = 5.0
+isFlat = true
+sideX = 100.0
+sideY = 100.0
+c0Insertion = 0.0
+c0Membrane = 0.0
+kcMembraneBending = 83.4
+usMembraneStretching = 250.0
+uvVolumeConstraint = 0.0
+isGlobalConstraint = true
+setRelaxAreaToDefault = true
+forceBackend = cpu
+KBT = 4.17
+maxIterations = 45000            # 22.5 us of growth (44 additions, one per 0.5 us) and as long again after
+timeStep = 0.001
+diffConst = 1.0
+meshpointOutput = true
+meshpointOutputInterval = 100
+randomSeed = 20261102
+VERBOSE_MODE = false
+
+scaffoldingFileName = data/sample_csv/GagR50S_45.csv   # one x,y,z per line, relative to the launch directory
+scaffoldingBondLength = 9.0
+scaffoldingSpringConstant = 4.5
+
+proteinAssemblyEnabled = true
+proteinAssemblyMode = bonded
+proteinAssemblyFirstMonomer = 22
+proteinAssemblyAddInterval = 500
+proteinAssemblyStartIteration = 500
+proteinAssemblySelection = nearest
+proteinAssemblyAcceptance = always
+proteinAssemblyCenterX = 0.0
+proteinAssemblyCenterY = 0.0
+proteinAssemblyMobility = 0.1
+proteinAssemblyRotationalMobility = 0.01
+proteinAssemblyPropagateInterval = 1
+proteinAssemblyPropagateSubsteps = 1
+proteinAssemblyInterfaceDistance = 1.5
+gagKsigma = 100.0
+gagKtheta = 100.0
+gagKphi = 100.0
+gagKomega = 100.0
+gagFiniteDifferenceStep = 1e-4
