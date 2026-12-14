@@ -80,6 +80,8 @@ is an important subtlety: it is the uniform choice among all edges that makes
 the proposal symmetric. If you choose uniformly only among currently flippable
 edges, the statement is generally no longer true. )
 
+![The move on a real run (`fluid_e`, top view of the periodic tile). Left: the first 30 attempts of the flip log replayed on the written connectivity, vertices coloured by valence. Right: the edge being tried, the four valences, ΔE from the log and the Metropolis probability; accepted edges rotate to the opposite diagonal, rejected ones stay. The closing snapshots are the connectivity the run wrote at 1, 10, 50, 200 and 400 µs.](figures/edge_flip.gif)
+
 A Monte Carlo sweep in the literature is `N` vertex moves plus one flip attempt
 per edge, i.e. `3(N-2)` attempted flips on a closed surface (Ramakrishnan et
 al. 2010). TriMem instead sweeps a fraction `γ` of the edges (their target flip

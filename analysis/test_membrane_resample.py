@@ -238,6 +238,43 @@ def test_cartesian_spectrum():
     check("and nowhere else", abs(S.sum() - 2 * a ** 2 / 4) < 1e-12)
 
 
+def test_square_grid():
+    print("the square grid shares the x spacing, rounds the rows, and folds to a square zone")
+    lat = lattice()
+    rng = np.random.default_rng(6)
+    (nx, ny), (dx, dy) = mr.grid_shape_and_spacing(lat, "square")
+    check("x spacing and count are the lattice's", nx == lat.nx and dx == lat.d_face_x)
+    check("rows tile the box at the nearest spacing",
+          ny == round(lat.ly / dx) and abs(ny * dy - lat.ly) < 1e-12, f"{ny} rows of {dy:.4f} nm")
+    check("the cell is square to the rounding", abs(dy / dx - 1) < 0.05, f"aspect {dy / dx:.4f}")
+
+    net = ideal_net(lat, rng)
+    surf = mr.LimitSurface(lat, net)
+    X, Y = surf.monge_grid("square")
+    check("grid shape is (ny, nx)", X.shape == (ny, nx))
+    check("grid spacings are the stated ones",
+          np.allclose(np.diff(X, axis=1), dx) and np.allclose(np.diff(Y, axis=0), dy))
+
+    A, B, C = 0.02, -0.03, 0.7
+    net[..., 2] = A * net[..., 0] + B * net[..., 1] + C
+    surf = mr.LimitSurface(lat, net)
+    R = surf.solve(X, Y)
+    keep = ~surf.crosses_seam(*R.faces)
+    err = np.abs(R.apply(net[..., 2]).ravel()[keep] - (A * X + B * Y + C).ravel()[keep]).max()
+    check("a plane resamples to itself on the square grid", err < 1e-9, f"max err {err:.1e} nm")
+
+    qx, qy, q = mr.grid_q_grid((nx, ny), (dx, dy))
+    check("folded wavevectors lie in the square zone",
+          bool(np.all(np.abs(qx) <= np.pi / dx + 1e-12) and np.all(np.abs(qy) <= np.pi / dy + 1e-12)))
+    check("unfolded grid has the field's shape",
+          mr.grid_q_grid((nx, ny), (dx, dy), fold_to_brillouin_zone=False)[2].shape == (ny, nx))
+    same = all(np.array_equal(u, v)
+               for f in (1, 2)
+               for u, v in zip(mr.cartesian_q_grid(lat, f),
+                               mr.grid_q_grid(*mr.grid_shape_and_spacing(lat, "cartesian", f))))
+    check("cartesian_q_grid is unchanged by the refactor", same)
+
+
 def test_read_tile_control():
     print("reading all three columns of a trajectory")
     import tempfile, os
@@ -267,7 +304,7 @@ TESTS = (test_shape_functions, test_corner_masks, test_patch_layout_is_recovered
          test_faces_agree_along_shared_edges,
          test_resampling_at_vertices_is_the_limit_mask,
          test_linear_precision_on_the_grid, test_periodic_translation_invariance,
-         test_folds_are_detected_not_hidden, test_cartesian_spectrum,
+         test_folds_are_detected_not_hidden, test_cartesian_spectrum, test_square_grid,
          test_read_tile_control)
 
 

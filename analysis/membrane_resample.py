@@ -85,6 +85,8 @@ __all__ = [
     "Resampler",
     "monge_grid",
     "cartesian_q_grid",
+    "grid_shape_and_spacing",
+    "grid_q_grid",
     "cartesian_spectrum",
     "read_tile_control",
     "reference_net",
@@ -515,19 +517,47 @@ class LimitSurface:
 
         ``"cartesian"`` is the grid the Monge gauge actually wants: a plain
         rectangular lattice over the same box, which a bare ``np.fft.fft2``
-        transforms with no half-cell phase to remember.
+        transforms with no half-cell phase to remember.  Its cell is the
+        lattice's, ``dFaceX x dFaceY`` with ``dFaceY = (sqrt3/2) dFaceX``, so
+        its Brillouin zone is a rectangle of the same aspect.
+
+        ``"square"`` keeps the x spacing ``dFaceX / factor`` and uses the same
+        spacing in y, as nearly as the box allows: ``Ly`` is not a multiple of
+        ``dFaceX`` (``Ly / Lx`` is irrational for a flat SLIMED tile), so the row
+        count is rounded and the y spacing is ``Ly / round(Ly / dx)``.  The zone
+        is then square to the rounding (2.6% at factor 1 on a 20 x 24 mesh,
+        0.6% at factor 2).  Use :func:`grid_q_grid` with
+        :func:`grid_spacing` for its wavevectors.
         """
         lat = self.lat
         if kind == "zigzag":
             if factor != 1:
                 raise ValueError("the zig-zag grid is the vertex set; factor must be 1")
             return self.ctrl[..., 0].copy(), self.ctrl[..., 1].copy()
-        if kind != "cartesian":
+        if kind not in ("cartesian", "square"):
             raise ValueError(f"unknown grid {kind!r}")
-        nx, ny = lat.nx * factor, lat.ny * factor
-        dx, dy = lat.d_face_x / factor, lat.d_face_y / factor
+        (nx, ny), (dx, dy) = grid_shape_and_spacing(lat, kind, factor)
         i, j = np.meshgrid(np.arange(nx), np.arange(ny), indexing="xy")
         return self._ox + i * dx, self._oy + j * dy
+
+
+def grid_shape_and_spacing(lat, kind="cartesian", factor=1):
+    """``((nx, ny), (dx, dy))`` of the ``"cartesian"`` or ``"square"`` Monge grid.
+
+    The same numbers :meth:`LimitSurface.monge_grid` builds the grid from, so a
+    spectrum taken on that grid labels its modes with the spacing that did the
+    sampling.
+    """
+    nx = lat.nx * factor
+    dx = lat.d_face_x / factor
+    if kind == "cartesian":
+        ny, dy = lat.ny * factor, lat.d_face_y / factor
+    elif kind == "square":
+        ny = int(round(lat.ly / dx))
+        dy = lat.ly / ny
+    else:
+        raise ValueError(f"unknown grid {kind!r}")
+    return (nx, ny), (dx, dy)
 
 
 def cartesian_q_grid(lat, factor=1, fold_to_brillouin_zone=True):
@@ -542,10 +572,24 @@ def cartesian_q_grid(lat, factor=1, fold_to_brillouin_zone=True):
     the modes near the zone boundary, which is exactly where the two samplings
     differ most.
 
-    Returns ``(qx, qy, qmag)``, each ``(ny*factor, nx*factor)``.
+    Returns ``(qx, qy, qmag)``, each ``(ny*factor, nx*factor)``.  For the
+    ``"square"`` grid use :func:`grid_q_grid` with
+    :func:`grid_shape_and_spacing`.
     """
-    nx, ny = lat.nx * factor, lat.ny * factor
-    dx, dy = lat.d_face_x / factor, lat.d_face_y / factor
+    return grid_q_grid(*grid_shape_and_spacing(lat, "cartesian", factor),
+                       fold_to_brillouin_zone)
+
+
+def grid_q_grid(shape, spacing, fold_to_brillouin_zone=True):
+    """Wavevectors of a field sampled on any rectangular ``(nx, ny)`` grid.
+
+    ``shape`` is ``(nx, ny)`` and ``spacing`` is ``(dx, dy)``, as
+    :func:`grid_shape_and_spacing` returns them.  The bins are set by the box,
+    ``2*pi*(n_x/(nx dx), n_y/(ny dy))``; the folding, when asked for, is to the
+    rectangular zone ``|q_x| <= pi/dx, |q_y| <= pi/dy`` of the sampling grid.
+    Returns ``(qx, qy, qmag)``, each ``(ny, nx)``.
+    """
+    (nx, ny), (dx, dy) = shape, spacing
     qx = 2.0 * np.pi * np.fft.fftfreq(nx, d=dx)
     qy = 2.0 * np.pi * np.fft.fftfreq(ny, d=dy)
     qx, qy = np.meshgrid(qx, qy, indexing="xy")
