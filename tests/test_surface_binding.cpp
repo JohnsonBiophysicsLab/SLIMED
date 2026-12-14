@@ -1237,19 +1237,36 @@ TEST(SurfaceBinding, OnASheetTheNormalRuleIsTheZRule)
     }
     f.mesh->set_scaffolding_vertices_correspondence();
 
-    f.param.scaffoldingBondSignedBy = "z";
-    const double energyZ = f.mesh->refresh_scaffolding_bond_forces();
-    const std::vector<Matrix> forceZ = f.mesh->forceOnScaffoldingPoints;
-    f.param.scaffoldingBondSignedBy = "normal";
-    const double energyNormal = f.mesh->refresh_scaffolding_bond_forces();
-    EXPECT_EQ(f.mesh->scaffolding_sheet_orientation() * f.mesh->scaffolding_sheet_orientation(), 1);
-    EXPECT_DOUBLE_EQ(energyNormal, energyZ);
-    ASSERT_EQ(f.mesh->forceOnScaffoldingPoints.size(), forceZ.size());
-    for (std::size_t i = 0; i < forceZ.size(); i++)
+    double energyNormal = 0.0;
+    // The signed distance (harmonicBondSideWidth = 0) takes only a sign from
+    // the normal, so there the two rules agree to the bit. The continuous
+    // bond takes the normal itself, which is z to rounding on this sheet.
+    for (const double sideWidth : {0.0, 1.0})
     {
-        for (int axis = 0; axis < 3; axis++)
+        f.param.harmonicBondSideWidth = sideWidth;
+        f.param.scaffoldingBondSignedBy = "z";
+        const double energyZ = f.mesh->refresh_scaffolding_bond_forces();
+        const std::vector<Matrix> forceZ = f.mesh->forceOnScaffoldingPoints;
+        f.param.scaffoldingBondSignedBy = "normal";
+        energyNormal = f.mesh->refresh_scaffolding_bond_forces();
+        EXPECT_EQ(f.mesh->scaffolding_sheet_orientation() * f.mesh->scaffolding_sheet_orientation(), 1);
+        EXPECT_DOUBLE_EQ(energyNormal, energyZ);
+        ASSERT_EQ(f.mesh->forceOnScaffoldingPoints.size(), forceZ.size());
+        for (std::size_t i = 0; i < forceZ.size(); i++)
         {
-            EXPECT_DOUBLE_EQ(f.mesh->forceOnScaffoldingPoints[i](axis, 0), forceZ[i](axis, 0)) << "monomer " << i;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                if (sideWidth == 0.0)
+                {
+                    EXPECT_DOUBLE_EQ(f.mesh->forceOnScaffoldingPoints[i](axis, 0), forceZ[i](axis, 0))
+                        << "monomer " << i;
+                }
+                else
+                {
+                    EXPECT_NEAR(f.mesh->forceOnScaffoldingPoints[i](axis, 0), forceZ[i](axis, 0), 1e-9)
+                        << "monomer " << i;
+                }
+            }
         }
     }
     // The far side costs (k/2)(d + l)^2 where the near side costs (k/2)(d - l)^2:
@@ -1320,5 +1337,268 @@ TEST(SurfaceBinding, PastTheEquatorTheNormalRuleStillKnowsItsSide)
         const double down = f.mesh->scaffolding_bond_energy_of_points({crossed});
         p.set(axis, 0, at);
         EXPECT_NEAR(force(axis, 0), -(up - down) / (2.0 * h), 1e-5) << "axis " << axis;
+    }
+}
+
+// ----- The signed surface bond, made continuous ----------------------------
+//
+// The signed distance jumps by 2 k l |d| where an oblique bond (a binding
+// held between two searches) changes side. With harmonicBondSideWidth > 0
+// the far side's charge is turned on with the square of the cosine of the
+// angle to the far direction instead: the same energy on the near side and
+// straight behind, nothing to jump in between.
+
+namespace
+{
+/// Relief on the sheet, the foot points found on it, then the monomers moved
+/// with the bindings held: every other one through the sheet, all of them
+/// aside, so that the bonds are oblique on both sides.
+void make_oblique_bonds(CoarseFixture &f)
+{
+    for (Vertex &vertex : f.mesh->vertices)
+    {
+        const double x = vertex.coord(0, 0);
+        const double y = vertex.coord(1, 0);
+        vertex.coord.set(2, 0, 10.0 + 1.5 * std::sin(0.05 * x) * std::cos(0.04 * y));
+    }
+    f.mesh->set_scaffolding_vertices_correspondence();
+    for (std::size_t i = 0; i < f.param.scaffoldingPoints.size(); i++)
+    {
+        Matrix &p = f.param.scaffoldingPoints[i];
+        if (i % 2 == 0)
+        {
+            p.set(2, 0, 20.0 - p(2, 0) + 0.3 * static_cast<double>(i % 5));
+        }
+        p.set(0, 0, p(0, 0) + 1.3);
+        p.set(1, 0, p(1, 0) - 0.7);
+    }
+}
+
+/// A unit vector across @p n.
+void any_tangent(const double n[3], double t[3])
+{
+    const double seed[3] = {std::fabs(n[0]) < 0.9 ? 1.0 : 0.0, std::fabs(n[0]) < 0.9 ? 0.0 : 1.0, 0.0};
+    const double along = seed[0] * n[0] + seed[1] * n[1] + seed[2] * n[2];
+    double length = 0.0;
+    for (int axis = 0; axis < 3; axis++)
+    {
+        t[axis] = seed[axis] - along * n[axis];
+        length += t[axis] * t[axis];
+    }
+    length = std::sqrt(length);
+    for (int axis = 0; axis < 3; axis++)
+    {
+        t[axis] /= length;
+    }
+}
+} // namespace
+
+TEST(SurfaceBinding, TheContinuousBondHasNoJumpWhereABondChangesSide)
+{
+    CoarseFixture f("surface");
+    ASSERT_TRUE(f.assembly->complete());
+    make_oblique_bonds(f);
+    f.param.scaffoldingBondSigned = true;
+    const double k = f.param.springConst;
+    const double l = f.param.lbond;
+    const int i = 7;
+    const ScaffoldSurfaceBinding &binding = f.mesh->scaffoldingSurfaceBindings[i];
+    ASSERT_GE(binding.face, 0);
+    double foot[3];
+    f.mesh->surface_binding_position(binding, foot);
+    const double across = 5.0; // the bond's length where it lies in the surface's tangent plane
+
+    for (const std::string rule : {"z", "normal"})
+    {
+        f.param.scaffoldingBondSignedBy = rule;
+        double e[3] = {0.0, 0.0, 1.0};
+        if (rule == "normal")
+        {
+            f.mesh->surface_binding_normal(binding, e);
+        }
+        double t[3];
+        any_tangent(e, t);
+        // The monomer just on the near side and just on the far side of the
+        // plane through the foot point across e, 5 nm from the foot point.
+        const auto energy_at = [&](double depth) {
+            Matrix p(3, 1);
+            for (int axis = 0; axis < 3; axis++)
+            {
+                p.set(axis, 0, foot[axis] - across * t[axis] + depth * e[axis]);
+            }
+            return f.mesh->scaffolding_bond_energy(p, foot, &binding);
+        };
+        f.param.harmonicBondSideWidth = 0.0;
+        EXPECT_NEAR(energy_at(1e-9) - energy_at(-1e-9), 2.0 * k * l * across, 1e-5) << rule;
+        f.param.harmonicBondSideWidth = 1.0;
+        EXPECT_NEAR(energy_at(1e-9) - energy_at(-1e-9), 0.0, 1e-6) << rule;
+        // ... and no kink: the slope across the plane is the same from both sides.
+        const double h = 1e-4;
+        const double slopeNear = (energy_at(0.0) - energy_at(-h)) / h;
+        const double slopeFar = (energy_at(h) - energy_at(0.0)) / h;
+        EXPECT_NEAR(slopeFar, slopeNear, 1e-2 * (1.0 + std::fabs(slopeNear))) << rule;
+    }
+}
+
+TEST(SurfaceBinding, AlongItsDirectionTheContinuousBondIsTheSignedDistances)
+{
+    CoarseFixture f("surface");
+    ASSERT_TRUE(f.assembly->complete());
+    make_oblique_bonds(f);
+    f.param.scaffoldingBondSigned = true;
+    const double k = f.param.springConst;
+    const double l = f.param.lbond;
+    const int i = 7;
+    const ScaffoldSurfaceBinding &binding = f.mesh->scaffoldingSurfaceBindings[i];
+    ASSERT_GE(binding.face, 0);
+    double foot[3];
+    f.mesh->surface_binding_position(binding, foot);
+    for (const std::string rule : {"z", "normal"})
+    {
+        f.param.scaffoldingBondSignedBy = rule;
+        double e[3] = {0.0, 0.0, 1.0};
+        if (rule == "normal")
+        {
+            f.mesh->surface_binding_normal(binding, e);
+        }
+        // phi: the signed distance of the membrane from the monomer along e;
+        // negative with the monomer through the membrane.
+        for (const double phi : {12.0, 4.0, 0.3, -0.3, -4.0, -12.0})
+        {
+            Matrix p(3, 1);
+            for (int axis = 0; axis < 3; axis++)
+            {
+                p.set(axis, 0, foot[axis] - phi * e[axis]);
+            }
+            f.param.harmonicBondSideWidth = 1.0;
+            const double continuous = f.mesh->scaffolding_bond_energy(p, foot, &binding);
+            f.param.harmonicBondSideWidth = 0.0;
+            const double signedDistance = f.mesh->scaffolding_bond_energy(p, foot, &binding);
+            // One parabola through the membrane, with its one minimum at phi = l.
+            EXPECT_NEAR(continuous, 0.5 * k * (phi - l) * (phi - l), 1e-9 * (1.0 + continuous)) << rule << " " << phi;
+            EXPECT_NEAR(continuous, signedDistance, 1e-9 * (1.0 + continuous)) << rule << " " << phi;
+        }
+    }
+}
+
+TEST(SurfaceBinding, OnTheNearSideTheContinuousBondIsTheSignedDistancesToTheBit)
+{
+    CoarseFixture f("surface");
+    ASSERT_TRUE(f.assembly->complete());
+    // Relief and oblique bonds, but no monomer through the sheet.
+    for (Vertex &vertex : f.mesh->vertices)
+    {
+        vertex.coord.set(2, 0, 10.0 + 1.5 * std::sin(0.05 * vertex.coord(0, 0)) * std::cos(0.04 * vertex.coord(1, 0)));
+    }
+    f.mesh->set_scaffolding_vertices_correspondence();
+    for (Matrix &p : f.param.scaffoldingPoints)
+    {
+        p.set(0, 0, p(0, 0) + 1.3);
+        p.set(1, 0, p(1, 0) - 0.7);
+    }
+    f.param.scaffoldingBondSigned = true;
+    for (const std::string rule : {"z", "normal"})
+    {
+        f.param.scaffoldingBondSignedBy = rule;
+        f.param.harmonicBondSideWidth = 0.0;
+        const double energySigned = f.mesh->refresh_scaffolding_bond_forces();
+        const std::vector<Matrix> onPoints = f.mesh->forceOnScaffoldingPoints;
+        std::vector<Matrix> onVertices;
+        for (const Vertex &vertex : f.mesh->vertices)
+        {
+            onVertices.push_back(vertex.force.forceHarmonicBond);
+        }
+        f.param.harmonicBondSideWidth = 1.0;
+        EXPECT_EQ(f.mesh->refresh_scaffolding_bond_forces(), energySigned) << rule;
+        for (std::size_t i = 0; i < onPoints.size(); i++)
+        {
+            for (int axis = 0; axis < 3; axis++)
+            {
+                EXPECT_EQ(f.mesh->forceOnScaffoldingPoints[i](axis, 0), onPoints[i](axis, 0)) << rule << " monomer " << i;
+            }
+        }
+        for (std::size_t v = 0; v < onVertices.size(); v++)
+        {
+            for (int axis = 0; axis < 3; axis++)
+            {
+                EXPECT_EQ(f.mesh->vertices[v].force.forceHarmonicBond(axis, 0), onVertices[v](axis, 0))
+                    << rule << " vertex " << v;
+            }
+        }
+    }
+}
+
+TEST(SurfaceBinding, TheContinuousBondsForceIsMinusItsGradient)
+{
+    for (const std::string rule : {"z", "normal"})
+    {
+        CoarseFixture f("surface");
+        ASSERT_TRUE(f.assembly->complete());
+        make_oblique_bonds(f);
+        f.param.scaffoldingBondSigned = true;
+        f.param.scaffoldingBondSignedBy = rule;
+        ASSERT_TRUE(f.mesh->scaffolding_surface_bond_is_continuous());
+        const std::vector<int> points = all_points(f);
+        f.mesh->refresh_scaffolding_bond_forces();
+        const std::vector<Matrix> onPoints = f.mesh->forceOnScaffoldingPoints;
+        std::vector<Matrix> onVertices;
+        for (const Vertex &vertex : f.mesh->vertices)
+        {
+            onVertices.push_back(vertex.force.forceHarmonicBond);
+        }
+        const double h = 1e-5;
+        const auto slope = [&](Matrix &coord, int axis) {
+            const double at = coord(axis, 0);
+            coord.set(axis, 0, at + h);
+            const double up = f.mesh->scaffolding_bond_energy_of_points(points);
+            coord.set(axis, 0, at - h);
+            const double down = f.mesh->scaffolding_bond_energy_of_points(points);
+            coord.set(axis, 0, at);
+            return (up - down) / (2.0 * h);
+        };
+        // The monomers, far side and near side...
+        double largest = 0.0;
+        for (std::size_t i = 0; i < points.size(); i++)
+        {
+            for (int axis = 0; axis < 3; axis++)
+            {
+                EXPECT_NEAR(onPoints[i](axis, 0), -slope(f.param.scaffoldingPoints[i], axis),
+                            1e-5 * (1.0 + std::fabs(onPoints[i](axis, 0))))
+                    << rule << " monomer " << i << " axis " << axis;
+                largest = std::max(largest, std::fabs(onPoints[i](axis, 0)));
+            }
+        }
+        EXPECT_GT(largest, 1.0);
+        // ... and every control point a bond pulls on, the normal's share included.
+        int tested = 0;
+        double total[3] = {0.0, 0.0, 0.0};
+        for (std::size_t v = 0; v < onVertices.size(); v++)
+        {
+            const double size = std::fabs(onVertices[v](0, 0)) + std::fabs(onVertices[v](1, 0)) +
+                                std::fabs(onVertices[v](2, 0));
+            if (size == 0.0)
+            {
+                continue;
+            }
+            tested++;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                total[axis] += onVertices[v](axis, 0);
+                EXPECT_NEAR(onVertices[v](axis, 0), -slope(f.mesh->vertices[v].coord, axis),
+                            1e-5 * (1.0 + std::fabs(onVertices[v](axis, 0))))
+                    << rule << " vertex " << v << " axis " << axis;
+            }
+        }
+        EXPECT_GT(tested, 6);
+        // Action and reaction: the membrane's share against the lattice's.
+        for (int axis = 0; axis < 3; axis++)
+        {
+            double onLattice = 0.0;
+            for (const Matrix &force : onPoints)
+            {
+                onLattice += force(axis, 0);
+            }
+            EXPECT_NEAR(total[axis] + onLattice, 0.0, 1e-8 * (1.0 + std::fabs(onLattice))) << rule << " axis " << axis;
+        }
     }
 }

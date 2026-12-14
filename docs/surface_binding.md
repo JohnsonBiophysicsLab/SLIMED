@@ -313,18 +313,56 @@ edge flip changes a winding, so it is never read again. What follows from the de
 - For the closest-point bond, $\mathbf d$ is parallel to $\hat{\mathbf n}$, so the signed
   distance is the signed distance function of the surface, the energy
   $\tfrac{k}{2}(\phi - \ell)^2$ is smooth through the membrane, and it has one minimum. For a
-  held binding (section 5) $\mathbf d$ can be oblique, and the energy jumps where it turns
-  tangent to the surface with the monomer still away from it, as the lab-$z$ rule's does where
-  $d_z$ changes sign.
+  held binding (section 5) $\mathbf d$ can be oblique, and the signed distance jumps where it
+  turns tangent to the surface with the monomer still away from it, as the lab-$z$ rule's does
+  where $d_z$ changes sign. The continuous form below removes that jump.
 - The force is the rule of the vertex bond with the new test: towards the rest length on the
-  near side, back through the membrane on the far side. The normal's own dependence on the
-  control points is not differentiated; it enters only through the sign.
+  near side, back through the membrane on the far side. In the signed distance the normal
+  enters only through the sign and is not differentiated; in the continuous form it enters the
+  energy, and its dependence on the control points is part of the force.
 - It needs `scaffoldingBindingSite = surface` (a control point has no normal) and a mesh that
   starts as a sheet facing $z$; a closed mesh is refused, because nothing says which of its
   sides is the lattice's.
 
 Without a crossing the rule changes nothing: a 1700-subunit growth of the NERDSS lattice is
 bit-identical under `normal` and under the plain bond.
+
+**The continuous form** (`harmonicBondSideWidth > 0`, the default since 2026-12-14). The signed
+distance charges the far side $2k\ell\lvert\mathbf d\rvert$ more than the near side, all at
+once where the test changes sign. With $\hat{\mathbf e}$ the direction the rule tests
+($\hat{\mathbf z}$ or $\hat{\mathbf n}$) and $u = -\mathbf d\cdot\hat{\mathbf e}$ the depth of
+the bonded point behind the monomer, the continuous bond is
+
+$$E = \tfrac{k}{2}\bigl(\lvert\mathbf d\rvert - \ell\bigr)^2
+    + 2k\ell\,\frac{u^2}{\lvert\mathbf d\rvert}\quad (u > 0),$$
+
+and the plain bond for $u \le 0$. The second term is the far side's charge times $\cos^2$ of
+the angle between the bond and $-\hat{\mathbf e}$:
+
+- On the near side it is the signed distance, by the same arithmetic: a run in which no bond
+  is on the far side is bit-identical with the key on or off (tested).
+- Straight behind ($u = \lvert\mathbf d\rvert$) it is $\tfrac{k}{2}(\lvert\mathbf d\rvert +
+  \ell)^2$, the signed distance again. Along $\hat{\mathbf e}$ the energy is therefore the one
+  parabola $\tfrac{k}{2}(\phi - \ell)^2$ through the membrane, with its one minimum (tested
+  on both sides, both rules).
+- Where the bond turns tangent the charge and its gradient vanish, so the energy is $C^1$
+  there instead of jumping by $2k\ell\lvert\mathbf d\rvert$ (tested: jump and slope).
+- The force on the bonded point is
+  $-k(\lvert\mathbf d\rvert-\ell)\hat{\mathbf d} + 2k\ell\,(2c\,\hat{\mathbf e} +
+  c^2\hat{\mathbf d})$ with $c = u/\lvert\mathbf d\rvert$, spread over the control points by
+  the binding's weights. Under `normal` the control points also feel
+  $4k\ell c\,(\mathbf d\cdot\partial\hat{\mathbf n}/\partial\mathbf X_k)$ through the
+  normal; that part sums to zero over the control points and vanishes for a bond along the
+  normal. The force is minus the gradient at a held binding for monomers and control points
+  alike, and action equals reaction (tested by finite differences).
+
+It is not the vertex bond's wall. That one rounds a wall in the depth over
+`harmonicBondSideWidth`, whose slope starts at zero; added to the plain bond's cone at
+$\mathbf d = 0$ it leaves a shallow second minimum just behind the bonded point, about
+$\tfrac{k}{2}\ell^2\,w/(w+2\ell)$ deep. A vertex is rarely straight under its point, so that
+costs the vertex bond nothing. A closest-point bond is always along the normal, and the second
+minimum is what the signed rule was kept to remove. Hence the width acts here as a switch only;
+`harmonicBondSideWidth = 0` restores the signed distance.
 
 ---
 
@@ -587,6 +625,6 @@ the second half of 20 ms runs; full tables in `docs/protein_assembly.md` 10.5 an
 | Accepted flip | `src/mesh/Edge_flip_sweep.cpp` |
 | Re-binding schedule in the dynamics | `src/dynamics/Protein_assembly.cpp` (`relax`, `activate`), `src/Run_dynamics_flat.cpp` |
 | Re-binding in the minimizer | `src/Run_flat.cpp` |
-| Parameters | `scaffoldingBindingSite`, `scaffoldingBindingResolution`, `proteinAssemblyRebindInterval`, `scaffoldingBondSigned`, `scaffoldingBondSignedBy`, `scaffoldingSpringConstant`, `lbond` |
+| Parameters | `scaffoldingBindingSite`, `scaffoldingBindingResolution`, `proteinAssemblyRebindInterval`, `scaffoldingBondSigned`, `scaffoldingBondSignedBy`, `harmonicBondSideWidth` (as a switch, 4.3), `scaffoldingSpringConstant`, `lbond` |
 | Tests | `tests/test_surface_binding.cpp` |
 | Benchmarks and figures | `docs/protein_assembly.md` 10.5 and 10.6, `analysis/surface_binding/` |

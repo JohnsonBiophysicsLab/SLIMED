@@ -923,15 +923,153 @@ double Mesh::scaffolding_bond_energy(const Matrix &point, const double membraneP
         }
         return scaffolding_vertex_bond(point, vertexCoord);
     }
+    return scaffolding_surface_bond(point, membranePoint, binding);
+}
+
+bool Mesh::scaffolding_surface_bond_is_continuous() const
+{
+    return param.scaffoldingBondSigned && param.harmonicBondSideWidth > 0.0;
+}
+
+double Mesh::scaffolding_surface_bond(const Matrix &point, const double membranePoint[3],
+                                      const ScaffoldSurfaceBinding *binding, double forceOnMembranePoint[3],
+                                      double (*forceOnControl)[3]) const
+{
     const double diff[3] = {membranePoint[0] - point(0, 0), membranePoint[1] - point(1, 0),
                             membranePoint[2] - point(2, 0)};
-    double distance = std::sqrt(dot3(diff, diff));
-    if (scaffolding_bond_is_behind(diff, binding))
+    const double length = std::sqrt(dot3(diff, diff));
+    if (forceOnControl != nullptr && binding != nullptr)
     {
-        distance = -distance;
+        for (int k = 0; k < binding->nControl; k++)
+        {
+            forceOnControl[k][0] = forceOnControl[k][1] = forceOnControl[k][2] = 0.0;
+        }
     }
-    const double stretch = distance - param.lbond;
-    return 0.5 * param.springConst * stretch * stretch;
+
+    if (!scaffolding_surface_bond_is_continuous())
+    {
+        // The plain bond, or harmonicBondSideWidth = 0: the signed distance,
+        // -|d| on the far side, whose energy jumps by 2 k l |d| where an
+        // oblique bond changes side.
+        double distance = length;
+        if (scaffolding_bond_is_behind(diff, binding))
+        {
+            distance = -distance;
+        }
+        const double stretch = distance - param.lbond;
+        if (forceOnMembranePoint != nullptr)
+        {
+            // Towards the rest length, reversed on the signed rule's far side.
+            double scale = 0.0;
+            if (length > 0.0)
+            {
+                scale = (distance > 0.0 ? -1.0 : 1.0) * param.springConst * stretch / length;
+            }
+            for (int axis = 0; axis < 3; axis++)
+            {
+                forceOnMembranePoint[axis] = scale * diff[axis];
+            }
+        }
+        return 0.5 * param.springConst * stretch * stretch;
+    }
+
+    // The signed bond, made continuous. On the near side it is the plain bond,
+    // 0.5 k (|d| - l)^2, by the same arithmetic as above. The far side's
+    // charge, 2 k l |d| in the signed distance, is turned on with the square
+    // of the cosine c of the angle the bond makes with the far direction
+    // -e (e the lab z axis, or the surface normal at the bonded point):
+    //   E_side = 2 k l |d| c^2 = 2 k l u^2 / |d|,  u = -d . e > 0 the depth.
+    // Straight behind (c = 1) that is the signed distance's 0.5 k (|d| + l)^2,
+    // so along e the energy is 0.5 k (phi - l)^2 in the signed distance phi,
+    // smooth through the membrane and with its one minimum; where the bond
+    // turns tangent (c = 0) the charge and its gradient vanish, so the jump
+    // of the signed distance is gone and the energy is C1 for |d| > 0.
+    const double k = param.springConst;
+    const double l = param.lbond;
+    const double stretch = length - l;
+    double energy = 0.5 * k * stretch * stretch;
+    double force[3] = {0.0, 0.0, 0.0};
+    if (length > 0.0)
+    {
+        const double scale = -1.0 * k * stretch / length;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            force[axis] = scale * diff[axis];
+        }
+    }
+
+    const bool byNormal = param.scaffoldingBondSignedBy == "normal";
+    double e[3] = {0.0, 0.0, 1.0};
+    if (byNormal)
+    {
+        if (binding == nullptr || binding->face < 0)
+        {
+            throw std::runtime_error("scaffoldingBondSignedBy = normal needs scaffoldingBindingSite = surface.");
+        }
+        surface_binding_normal(*binding, e);
+    }
+    const double depth = -dot3(diff, e);
+    if (depth > 0.0 && length > 0.0)
+    {
+        const double c = depth / length;
+        energy += 2.0 * k * l * depth * c;
+        // -dE_side/dd = 2 k l (2 c e + c^2 d / |d|): out of the far side
+        // along e, and along the bond.
+        for (int axis = 0; axis < 3; axis++)
+        {
+            force[axis] += 2.0 * k * l * (2.0 * c * e[axis] + c * c * diff[axis] / length);
+        }
+        if (byNormal && forceOnControl != nullptr)
+        {
+            // The normal moves with the control points, and the depth with
+            // it: e = s N / |N|, N = t1 x t2, t1 = sum_k a_k X_k,
+            // t2 = sum_k b_k X_k. For a displacement of X_k,
+            //   d . de = (s / |N|) dX_k . ((a_k t2 - b_k t1) x d_perp),
+            // d_perp the part of d across e, so the force on X_k is
+            // 4 k l c (s / |N|) (a_k t2 - b_k t1) x d_perp. It sums to zero
+            // over k and vanishes for a bond along the normal (d_perp = 0),
+            // which is every bond at a point just re-found.
+            double t1[3] = {0.0, 0.0, 0.0};
+            double t2[3] = {0.0, 0.0, 0.0};
+            for (int j = 0; j < binding->nControl; j++)
+            {
+                const Matrix &coord = vertices[binding->control[j]].coord;
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    t1[axis] += binding->tangent1[j] * coord(axis, 0);
+                    t2[axis] += binding->tangent2[j] * coord(axis, 0);
+                }
+            }
+            const double N[3] = {t1[1] * t2[2] - t1[2] * t2[1], t1[2] * t2[0] - t1[0] * t2[2],
+                                 t1[0] * t2[1] - t1[1] * t2[0]};
+            const double normN = std::sqrt(dot3(N, N));
+            // Not on the triangle-normal fallback of surface_binding_normal()
+            // (exactly on an extraordinary corner), where e is held fixed.
+            if (normN > 1.0e-12 && std::isfinite(normN))
+            {
+                const double along = dot3(diff, e);
+                const double perp[3] = {diff[0] - along * e[0], diff[1] - along * e[1], diff[2] - along * e[2]};
+                const double factor = 4.0 * k * l * c * scaffolding_sheet_orientation() / normN;
+                for (int j = 0; j < binding->nControl; j++)
+                {
+                    const double a = binding->tangent1[j];
+                    const double b = binding->tangent2[j];
+                    const double v[3] = {a * t2[0] - b * t1[0], a * t2[1] - b * t1[1], a * t2[2] - b * t1[2]};
+                    forceOnControl[j][0] = factor * (v[1] * perp[2] - v[2] * perp[1]);
+                    forceOnControl[j][1] = factor * (v[2] * perp[0] - v[0] * perp[2]);
+                    forceOnControl[j][2] = factor * (v[0] * perp[1] - v[1] * perp[0]);
+                }
+            }
+        }
+    }
+    if (forceOnMembranePoint != nullptr)
+    {
+        for (int axis = 0; axis < 3; axis++)
+        {
+            forceOnMembranePoint[axis] = force[axis];
+        }
+    }
+    return energy;
 }
 
 double Mesh::scaffolding_bond_energy_at(const Matrix &point) const
@@ -1006,24 +1144,12 @@ double Mesh::scaffolding_surface_bond_energy_force(bool addToVertexTotal)
         double x[3];
         surface_binding_position(binding, x);
         const Matrix &point = param.scaffoldingPoints[i];
-        const double diff[3] = {x[0] - point(0, 0), x[1] - point(1, 0), x[2] - point(2, 0)};
-        const double length = std::sqrt(dot3(diff, diff));
-        double distance = length;
-        if (scaffolding_bond_is_behind(diff, &binding))
-        {
-            distance = -distance;
-        }
-        const double stretch = distance - param.lbond;
-        energy += 0.5 * param.springConst * stretch * stretch;
-
-        // The force on the membrane point, by the rule of the vertex bond:
-        // towards the rest length, reversed on the signed rule's far side.
-        double scale = 0.0;
-        if (length > 0.0)
-        {
-            scale = (distance > 0.0 ? -1.0 : 1.0) * param.springConst * stretch / length;
-        }
-        const double force[3] = {scale * diff[0], scale * diff[1], scale * diff[2]};
+        // The bond's energy, the force on the membrane point, and what the
+        // control points feel through the normal (the continuous bond
+        // signed by the normal, on its far side; zero otherwise).
+        double force[3] = {0.0, 0.0, 0.0};
+        double normalForce[slimed::kMaxControlPoints][3];
+        energy += scaffolding_surface_bond(point, x, &binding, force, normalForce);
         for (int k = 0; k < binding.nControl; k++)
         {
             Force &vertexForce = vertices[binding.control[k]].force;
@@ -1035,10 +1161,20 @@ double Mesh::scaffolding_surface_bond_energy_force(bool addToVertexTotal)
                 {
                     vertexForce.forceTotal.set(axis, 0, vertexForce.forceTotal(axis, 0) + w * force[axis]);
                 }
+                if (normalForce[k][axis] != 0.0)
+                {
+                    vertexForce.forceHarmonicBond.set(axis, 0,
+                                                      vertexForce.forceHarmonicBond(axis, 0) + normalForce[k][axis]);
+                    if (addToVertexTotal)
+                    {
+                        vertexForce.forceTotal.set(axis, 0, vertexForce.forceTotal(axis, 0) + normalForce[k][axis]);
+                    }
+                }
             }
         }
-        // The weights sum to one, so the reaction on the monomer is minus
-        // the force on the surface point, whatever the control points.
+        // The weights sum to one and the normal's part sums to zero, so the
+        // reaction on the monomer is minus the force on the surface point,
+        // whatever the control points.
         for (int axis = 0; axis < 3; axis++)
         {
             forceTotalOnScaffolding.set(axis, 0, forceTotalOnScaffolding(axis, 0) - force[axis]);

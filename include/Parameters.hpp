@@ -357,6 +357,20 @@ struct Param
      * distance, -|r| below the plane, whose energy jumps by 2 k lbond |r|
      * where a vertex beside its point crosses the plane. See
      * Mesh::calculate_scaffolding_energy_force().
+     *
+     * The bond to a point of the limit surface (scaffoldingBindingSite =
+     * surface) reads this as a switch only. > 0: the far side's charge,
+     * 2 k lbond |d| in the signed distance, is turned on with the square of
+     * the cosine of the angle between the bond and the far direction, so the
+     * energy is the signed distance's on the near side and straight behind
+     * and C1 in between. It has no width of its own: a wall rounded over a
+     * width would leave a second minimum just behind the membrane, which the
+     * signed rule is there to remove. 0: the signed distance, which jumps
+     * where an oblique bond changes side. See
+     * Mesh::scaffolding_surface_bond().
+     *
+     * The plain bond (scaffoldingBondSigned = false) has no side, and this
+     * key does nothing to it at either site.
      */
     double harmonicBondSideWidth = 1.0;
     double relaxLengthRatioApproximation = 1.0;                  ///< ratio of relax length to cap length approximation

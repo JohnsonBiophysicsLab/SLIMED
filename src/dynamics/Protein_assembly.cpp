@@ -1883,6 +1883,14 @@ void ProteinAssembly::append_log(const std::string &filepath, int iteration)
             {
                 distance = -distance;
             }
+            if (mesh.scaffolding_surface_bond_is_continuous())
+            {
+                // The continuous surface bond: the energy the evaluation
+                // charges, and the stretch of the signed distance.
+                bondEnergy += mesh.scaffolding_bond_energy(p, bound, binding);
+                maxStretch = std::max(maxStretch, std::fabs(distance - mesh.param.lbond));
+                continue;
+            }
         }
         else if (mesh.scaffolding_vertex_bond_is_continuous())
         {

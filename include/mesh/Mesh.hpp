@@ -2194,10 +2194,43 @@ public:
     double scaffolding_vertex_bond(const Matrix &point, const Matrix &vertexCoord,
                                    Matrix *forceOnVertex = nullptr) const;
 
+    /**
+     * @brief Whether the bond to a surface point (scaffoldingBindingSite =
+     * surface) is the continuous one: the signed rule with
+     * Param::harmonicBondSideWidth > 0. The width only switches it: this
+     * bond's far-side charge has no length of its own.
+     */
+    bool scaffolding_surface_bond_is_continuous() const;
+
+    /**
+     * @brief The bond of a scaffolding point to a point of the limit
+     * surface: its energy, and when asked the force on the membrane point
+     * (@p forceOnMembranePoint, to be spread over the binding's control
+     * points by its weights) and the further force on each control point
+     * through the surface normal (@p forceOnControl, binding->nControl rows).
+     *
+     * The one definition of the surface bond, for the force evaluation and
+     * for everything that prices a bond alone. Three rules:
+     *  - plain (scaffoldingBondSigned = false): 0.5 k (|d| - l)^2;
+     *  - continuous (signed, harmonicBondSideWidth > 0): the same plus
+     *    2 k l u^2 / |d| for a depth u = -d . e > 0 behind the bonded point,
+     *    e the lab z axis or the surface normal
+     *    (Param::scaffoldingBondSignedBy). Equal to the signed distance's
+     *    energy on the near side and straight behind, C1 in between;
+     *  - legacy (signed, harmonicBondSideWidth = 0): the signed distance.
+     * @p forceOnControl is non-zero only for the continuous rule signed by
+     * the normal, on the far side, for a bond oblique to the normal.
+     */
+    double scaffolding_surface_bond(const Matrix &point, const double membranePoint[3],
+                                    const ScaffoldSurfaceBinding *binding,
+                                    double forceOnMembranePoint[3] = nullptr,
+                                    double (*forceOnControl)[3] = nullptr) const;
+
     /// The bond energy of one point against a membrane point, by the rule of
     /// Param::scaffoldingBondSigned; @p binding is the surface binding the
-    /// membrane point is, when it is one. Without one the membrane point is
-    /// a control point and the energy is scaffolding_vertex_bond()'s.
+    /// membrane point is, when it is one (scaffolding_surface_bond()).
+    /// Without one the membrane point is a control point and the energy is
+    /// scaffolding_vertex_bond()'s.
     double scaffolding_bond_energy(const Matrix &point, const double membranePoint[3],
                                    const ScaffoldSurfaceBinding *binding = nullptr) const;
 
