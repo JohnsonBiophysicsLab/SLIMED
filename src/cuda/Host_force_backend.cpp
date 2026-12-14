@@ -56,6 +56,7 @@ ForceKernelArgs HostForceBackend::prepare(const DeviceMeshLayout &layout,
     args.irregularRows = rows.irregular();
     args.irregularOffsets = rows.irregularOffsets();
     args.irregularDepth = rows.depth();
+    args.irregularLevelWeights = rows.irregularLevelWeights();
 
     args.faceArea = faceArea_.data();
     args.faceVolume = faceVolume_.data();
@@ -131,6 +132,7 @@ void HostForceBackend::evaluate(Mesh &mesh, const DeviceMeshLayout &layout,
     args.gamaShape = param.gamaShape;
     args.gamaArea = param.gamaArea;
     args.usingRpi = param.usingRpi;
+    args.regularizationBlendWidth = param.regularizationBlendWidth;
     // In fluid mode the edge tether replaces the reference-length term and
     // runs on the host afterwards (Mesh::energy_force_fluid_terms()); the
     // regularization stage then writes zeros. Same choice the CPU loop makes.

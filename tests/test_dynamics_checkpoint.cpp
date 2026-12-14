@@ -1590,7 +1590,9 @@ TEST(DynamicsSeed, ARunSeededFromAFrameOfAnotherStartsThereAndGrowsAsItDid)
     const std::vector<std::string> thenBox = row_of(whole.path() + "/inputbox.csv", 21);
     EXPECT_EQ(firstBox.at(0), "21");
     EXPECT_EQ(firstBox.at(2), thenBox.at(2)); // scaleX, digit for digit
-    EXPECT_EQ(firstBox.at(8), thenBox.at(8)); // frame area
+    // The frame area is recomputed from scales read back at their printed
+    // digits, so its own last digit can round either way.
+    EXPECT_NEAR(std::stod(firstBox.at(8)), std::stod(thenBox.at(8)), 1.0e-10 * std::stod(thenBox.at(8)));
     // ... the control points of that frame, to the digits it was written with...
     const std::vector<std::string> firstFrame = split(lines_of(seededRun.path() + "/meshpointinput.csv").at(0), ',');
     const std::vector<std::string> thenFrame = split(lines_of(whole.path() + "/meshpointinput.csv").at(3), ',');

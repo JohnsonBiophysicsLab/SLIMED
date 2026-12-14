@@ -912,6 +912,17 @@ bool Mesh::scaffolding_bound_position(int pointIndex, double position[3]) const
 double Mesh::scaffolding_bond_energy(const Matrix &point, const double membranePoint[3],
                                      const ScaffoldSurfaceBinding *binding) const
 {
+    if (binding == nullptr && scaffolding_vertex_bond_is_continuous())
+    {
+        // A control point under the continuous vertex bond: the side is
+        // charged by its wall, not by the sign of the distance.
+        Matrix vertexCoord(3, 1);
+        for (int axis = 0; axis < 3; axis++)
+        {
+            vertexCoord.set(axis, 0, membranePoint[axis]);
+        }
+        return scaffolding_vertex_bond(point, vertexCoord);
+    }
     const double diff[3] = {membranePoint[0] - point(0, 0), membranePoint[1] - point(1, 0),
                             membranePoint[2] - point(2, 0)};
     double distance = std::sqrt(dot3(diff, diff));

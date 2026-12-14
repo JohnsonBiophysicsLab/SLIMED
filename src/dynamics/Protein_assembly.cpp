@@ -911,6 +911,11 @@ double ProteinAssembly::membrane_bond_energy(const Matrix &point) const
     {
         return 0.0;
     }
+    if (mesh.scaffolding_vertex_bond_is_continuous())
+    {
+        // The bond the force evaluation charges, wall included.
+        return mesh.scaffolding_vertex_bond(point, mesh.vertices[v].coord);
+    }
     double distance = signed_bond_distance(point, mesh.vertices[v]);
     if (!mesh.param.scaffoldingBondSigned)
     {
@@ -1878,6 +1883,17 @@ void ProteinAssembly::append_log(const std::string &filepath, int iteration)
             {
                 distance = -distance;
             }
+        }
+        else if (mesh.scaffolding_vertex_bond_is_continuous())
+        {
+            // The continuous vertex bond: the energy with its wall, and the
+            // stretch of the distance itself, which carries no sign here.
+            const Matrix &coord = mesh.vertices[correspondence[i]].coord;
+            bondEnergy += mesh.scaffolding_vertex_bond(position(i), coord);
+            const double stretch = std::fabs(signed_bond_distance(position(i), mesh.vertices[correspondence[i]])) -
+                                   mesh.param.lbond;
+            maxStretch = std::max(maxStretch, std::fabs(stretch));
+            continue;
         }
         else
         {

@@ -74,6 +74,7 @@ void PatchRowsFlat::build(const std::vector<Matrix> &regularShapeFunctions,
     // honestly instead.
     irregular_.clear();
     offsets_.clear();
+    levelWeights_.clear();
     depth_ = 0;
     if (irregularRows.empty())
     {
@@ -83,6 +84,8 @@ void PatchRowsFlat::build(const std::vector<Matrix> &regularShapeFunctions,
     depth_ = irregularRows.depth();
     offsets_.assign(static_cast<std::size_t>(kValenceCount) * depth_ * kRegularChildrenPerStep,
                     kNoSlot);
+    // Levels a valence does not integrate keep weight 1; nothing reads them.
+    levelWeights_.assign(static_cast<std::size_t>(kValenceCount) * depth_ * 2, 1.0);
 
     for (int valence = kMinIrregularValence; valence <= kMaxIrregularValence; valence++)
     {
@@ -92,6 +95,10 @@ void PatchRowsFlat::build(const std::vector<Matrix> &regularShapeFunctions,
         // depth_for() truncates deep valences and those blocks are never read.
         for (int depth = 0; depth < irregularRows.depth_for(valence); depth++)
         {
+            const std::size_t level =
+                static_cast<std::size_t>(valence - kMinIrregularValence) * depth_ + depth;
+            irregularRows.level_weights(valence, depth, levelWeights_[level * 2],
+                                        levelWeights_[level * 2 + 1]);
             for (int child = 0; child < kRegularChildrenPerStep; child++)
             {
                 const std::vector<Matrix> &rows = irregularRows.rows_for_child(valence, depth, child);
@@ -134,5 +141,6 @@ const double *PatchRowsFlat::child(int valence, int depth, int childIndex) const
 
 std::size_t PatchRowsFlat::memory_bytes() const
 {
-    return (regular_.size() + irregular_.size() + gaussCoeff_.size()) * sizeof(double);
+    return (regular_.size() + irregular_.size() + levelWeights_.size() + gaussCoeff_.size()) *
+           sizeof(double);
 }

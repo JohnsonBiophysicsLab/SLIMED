@@ -257,6 +257,13 @@ void write_vertex_move_log_csv(const std::string &path, long long iteration,
                                const WallViolations &walls);
 
 /**
+ * @brief The irregular-patch quadrature a Param asks for:
+ * irregularPatchDepths, irregularPatchTailCorrection and
+ * irregularPatchDepthScale, as IrregularPatchRowTable::build() takes them.
+ */
+IrregularPatchQuadrature irregular_patch_quadrature(const Param &param);
+
+/**
  * @brief A class representing a triangular mesh that defines a
  * limit surface.
  *
@@ -906,6 +913,34 @@ public:
      * mode discards the image forces instead.
      */
     void fold_forces_onto_periodic_sources();
+
+    /**
+     * @brief Under the global BoundaryType::Periodic, the real vertex whose
+     * displacement a ghost vertex copies; the vertex itself for a real one.
+     *
+     * The minimizer moves the three ghost rows and columns on each side by
+     * the displacement of the rows and columns one period in
+     * (Model::enforce_boundary_conditions_after_coordinate_update()); a
+     * corner ghost copies both shifts. This is that map, flattened.
+     */
+    int legacy_periodic_source(int iVertex) const;
+
+    /**
+     * @brief Under the global BoundaryType::Periodic, add every ghost's force
+     * to legacy_periodic_source(ghost) before the ghosts are zeroed.
+     *
+     * The ghosts follow their sources, so the energy is a function of the
+     * real vertices alone and its gradient with respect to a source is its
+     * own force plus that of every ghost copying it. Zeroing the ghosts
+     * instead leaves -F.d short of the slope of the energy (by 0.73x in the
+     * area term on the shipped bud, with the regularization term's sign
+     * reversed), and a line search along F then stops on points where the
+     * energy still goes down. Only the minimizer moves ghosts this way, so
+     * only run_flat sets this, from Param::periodicGhostForceFolding; the
+     * dynamics keeps its own handling of the periodic rows. See
+     * manage_force_for_boundary_ghost_vertex().
+     */
+    bool foldLegacyPeriodicGhostForces = false;
 
     /**
      * @brief Whether a vertex is a coordinate the model integrates or minimizes.
@@ -2133,9 +2168,36 @@ public:
      */
     bool scaffolding_bond_is_behind(const double diff[3], const ScaffoldSurfaceBinding *binding) const;
 
+    /**
+     * @brief Whether the bond to a control point (scaffoldingBindingSite =
+     * vertex) is the continuous one: the signed rule
+     * (Param::scaffoldingBondSigned) with Param::harmonicBondSideWidth > 0.
+     * The plain bond has no side to charge, and a width of 0 selects the
+     * legacy signed distance.
+     */
+    bool scaffolding_vertex_bond_is_continuous() const;
+
+    /**
+     * @brief The bond of a scaffolding point to a control point: its energy,
+     * and the force on the control point when @p forceOnVertex is given.
+     *
+     * The one definition of the vertex bond, for the force evaluation
+     * (calculate_scaffolding_energy_force()) and for everything that prices
+     * a bond without evaluating the mesh (scaffolding_bond_energy(), the
+     * protein assembly's trial energy and log). Three rules:
+     *  - plain (scaffoldingBondSigned = false): 0.5 k (|r| - l)^2;
+     *  - continuous (signed, harmonicBondSideWidth > 0): the same plus a
+     *    rounded wall in the depth below the point's plane;
+     *  - legacy (signed, harmonicBondSideWidth = 0): the signed distance,
+     *    -|r| below the plane, with its force reversed there.
+     */
+    double scaffolding_vertex_bond(const Matrix &point, const Matrix &vertexCoord,
+                                   Matrix *forceOnVertex = nullptr) const;
+
     /// The bond energy of one point against a membrane point, by the rule of
     /// Param::scaffoldingBondSigned; @p binding is the surface binding the
-    /// membrane point is, when it is one.
+    /// membrane point is, when it is one. Without one the membrane point is
+    /// a control point and the energy is scaffolding_vertex_bond()'s.
     double scaffolding_bond_energy(const Matrix &point, const double membranePoint[3],
                                    const ScaffoldSurfaceBinding *binding = nullptr) const;
 

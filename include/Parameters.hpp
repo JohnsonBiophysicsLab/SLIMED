@@ -17,6 +17,7 @@
 
 #include <math.h>
 #include <cmath>
+#include <array>
 #include <vector>
 #include <string>
 #include <iostream>
@@ -288,6 +289,28 @@ struct Param
      */
     double gamaArea = 0.2;
     /**
+     * @brief Width of the blend between the regularization cases (input key
+     * regularizationBlendWidth).
+     *
+     * A face's shape-deformed weight rises smoothly from 0 at gamaShape to 1
+     * at gamaShape + regularizationBlendWidth, and its area-deformed weight
+     * likewise from gamaArea in the fractional area excess. The cases' spring
+     * targets differ at the thresholds, so 0, the hard switch, makes the
+     * energy jump by a constant wherever a face crosses one, and a line
+     * search across the jump finds no step that lowers the energy. See
+     * Regularization_kernel.hpp. Read only when usingRpi is true.
+     */
+    double regularizationBlendWidth = 0.05;
+    /**
+     * @brief Under boundaryType = Periodic, let the energy minimization add
+     * each ghost vertex's force to the vertex it follows instead of dropping
+     * it (input key periodicGhostForceFolding). See
+     * Mesh::foldLegacyPeriodicGhostForces. false drops them, as run_flat
+     * always had, and reproduces the old trajectory. The dynamics does not
+     * read it.
+     */
+    bool periodicGhostForceFolding = true;
+    /**
      * @brief Apply one global Loop refinement to the control mesh at setup.
      *
      * Off by default. Only needed for meshes whose extraordinary vertices are
@@ -324,6 +347,18 @@ struct Param
     int propagateScaffoldingNstep = 100;                         ///< Number of steps every time propagating scaffolding
     double splinePointsZcoordScaling = 0.0;                     // for z scaling
     double lbond = 9.0;                                          ///< Harminc bond length in nm
+    /**
+     * @brief How the harmonic bond charges a vertex below its scaffold
+     * point's plane, in nm (input key harmonicBondSideWidth).
+     *
+     * > 0: the bond is 0.5 k (|r| - lbond)^2 on both sides, plus a wall of
+     * slope 2 k lbond in the depth below the point's plane, rounded over this
+     * width, so the energy is continuous and C1. 0: the legacy signed
+     * distance, -|r| below the plane, whose energy jumps by 2 k lbond |r|
+     * where a vertex beside its point crosses the plane. See
+     * Mesh::calculate_scaffolding_energy_force().
+     */
+    double harmonicBondSideWidth = 1.0;
     double relaxLengthRatioApproximation = 1.0;                  ///< ratio of relax length to cap length approximation
     double scaffoldingZeroPlaneZ = 0.0;                          ///< Height of the flat membrane plane around the Gag cap
     std::string scaffoldingFileName = "";
@@ -782,24 +817,49 @@ struct Param
     std::string surfaceSolver = "dense";
 
     /**
-     * @brief Multiplies the per-valence subdivision depth of irregular patches.
+     * @brief Subdivision depth of irregular patches, per extraordinary valence.
      *
      * A face with an extraordinary corner is evaluated by recursing down a
-     * chain of regular children, and the depth of that chain is what the patch
-     * costs. recommended_irregular_depth() picks a depth per valence for a
-     * bending-energy tail below 1e-4 relative, which is the right target for a
-     * minimization whose answer is a single converged shape.
+     * chain of regular children, 3 per level, and the depth of that chain is
+     * what the patch costs. A fluid mesh is ~90% such faces, so this is the
+     * largest lever on the cost of fluidity.
      *
-     * A Brownian run is not that. It lives in thermal noise several orders
-     * above 1e-4, and a fluid mesh is mostly irregular -- measured at WP1 as
-     * 36x the cost of an all-regular mesh -- so the depth is the largest lever
-     * on the cost of fluidity. This scales every valence's depth together, so
-     * a run can trade patch accuracy for throughput and WP6 can measure what
-     * the spectrum actually needs.
+     * Four entries, for valences 4, 5, 7 and 8 in that order; in a params
+     * file, `irregularPatchDepths = 6, 5, 5, 5`. Each lies in [1, 24].
      *
-     * 1.0 is the converged depth and reproduces every existing run exactly.
-     * Below 1.0 is cheaper and less accurate; above 1.0 costs build time and
-     * memory for accuracy the sampling noise hides.
+     * The default, 6/5/5/5, is chosen together with
+     * irregularPatchTailCorrection = true: no less accurate than the old
+     * 12/8/7/7 on bending, area or force, at 0.67 of the kernel evaluations
+     * (docs/irregular_patch_results.md section 9). The old runs used
+     * `irregularPatchDepths = 12, 8, 7, 7` with
+     * `irregularPatchTailCorrection = false`, and that pair reproduces them
+     * exactly. Equal to kDefaultIrregularPatchDepths.
+     */
+    std::array<int, 4> irregularPatchDepths = {{6, 5, 5, 5}};
+
+    /**
+     * @brief Weight the last two levels of an irregular patch for the
+     * truncated tail.
+     *
+     * The levels' contributions shrink geometrically at rates the subdivision
+     * spectrum fixes, so the dropped tail can be added back with constant
+     * weights: two for bending (the bowl and saddle modes converge at
+     * different rates), one for area and volume. The energy stays exact and
+     * the forces its exact gradient. See irregular_tail_weights().
+     *
+     * On by default. Off leaves every level's weight at 1 -- the plain
+     * truncated sum every run used before -- which at the default depths is
+     * about 25x less accurate; raise irregularPatchDepths with it.
+     */
+    bool irregularPatchTailCorrection = true;
+
+    /**
+     * @brief Multiplies every entry of irregularPatchDepths.
+     *
+     * Rounded to the nearest level and floored at 1. 1.0 applies the depths
+     * as given. Below 1.0 is cheaper and less accurate; a Brownian run lives
+     * in thermal noise well above the patch error, so it is a fair trade for
+     * exploratory runs.
      */
     double irregularPatchDepthScale = 1.0;
 

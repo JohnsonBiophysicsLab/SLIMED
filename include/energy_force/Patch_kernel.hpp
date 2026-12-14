@@ -373,6 +373,52 @@ SLIMED_HD inline void element_area_volume_pod(const double *sampleRows,
                                        double &area,
                                        double &volume);
 
+/**
+ * @brief element_energy_force_patch_pod() for one level of a tail-corrected
+ * irregular patch.
+ *
+ * The bending energy and force are integrated with every quadrature weight
+ * multiplied by `bendWeight`; the area and volume forces with every weight
+ * multiplied by `areaWeight`. Both are fixed constants, so the result is still
+ * an exact energy and its exact gradient. See irregular_tail_weights().
+ *
+ * This is the kernel itself: the two weights are folded into each sample's
+ * quadrature coefficient inside the loop, so a weighted level costs what an
+ * unweighted one does. element_energy_force_patch_pod() is this with both
+ * weights 1, and since a multiplication by exactly 1 is exact, a level with
+ * unit weights -- and every regular patch -- computes bit for bit what the
+ * unweighted kernel computed before the weights existed. `meanCurv` is
+ * reported unweighted, since it is a curvature and not a share of an integral.
+ */
+SLIMED_HD inline void element_energy_force_patch_weighted_pod(const double *sampleRows,
+                                                       const double *gaussCoeff,
+                                                       int nSamples,
+                                                       const double *ctrlPts,
+                                                       int nCtrl,
+                                                       const PatchParams &p,
+                                                       double bendWeight,
+                                                       double areaWeight,
+                                                       double &eBend,
+                                                       double &meanCurv,
+                                                       double normVector[3],
+                                                       double *fBend,
+                                                       double *fArea,
+                                                       double *fVolume);
+
+/**
+ * @brief element_area_volume_pod() with every quadrature weight multiplied by
+ * `areaWeight`, folded in per sample. With a weight of exactly 1 it is
+ * element_area_volume_pod(), which forwards here.
+ */
+SLIMED_HD inline void element_area_volume_weighted_pod(const double *sampleRows,
+                                                const double *gaussCoeff,
+                                                int nSamples,
+                                                const double *ctrlPts,
+                                                int nCtrl,
+                                                double areaWeight,
+                                                double &area,
+                                                double &volume);
+
 } // namespace slimed
 
 // The definitions. Kept in a separate file so a CUDA translation unit can

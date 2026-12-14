@@ -1104,6 +1104,92 @@ double getDistance(Matrix &scaffoldingPoint, Vertex &vertex)
         return distance;
 }
 
+bool Mesh::scaffolding_vertex_bond_is_continuous() const
+{
+    return param.scaffoldingBondSigned && param.harmonicBondSideWidth > 0.0;
+}
+
+double Mesh::scaffolding_vertex_bond(const Matrix &point, const Matrix &vertexCoord, Matrix *forceOnVertex) const
+{
+    const Matrix diffVec = vertexCoord - point;
+    if (scaffolding_vertex_bond_is_continuous())
+    {
+        // The bond, made continuous. The signed distance below charged a
+        // vertex under its point's plane 0.5 k (|r| + l)^2 instead of
+        // 0.5 k (|r| - l)^2: a jump of 2 k l |r| wherever a vertex beside
+        // its point crossed that plane, and a line search across it
+        // finds no step that lowers the energy. Here the bond is
+        // 0.5 k (|r| - l)^2 on both sides, and the side is charged by a
+        // wall of slope 2 k l in the depth u below the plane, rounded
+        // over the first harmonicBondSideWidth (a Huber function, so the
+        // energy is C1): E_side = 2 k l (u^2 / 2w) for u < w, and
+        // 2 k l (u - w/2) beyond. Straight under its point, deeper than
+        // w, a vertex is charged what the signed distance charged it,
+        // less the constant k l w.
+        const double k = param.springConst;
+        const double l = param.lbond;
+        const double w = param.harmonicBondSideWidth;
+        const double distance = diffVec.calculate_norm();
+        const double depth = -diffVec(2, 0);
+        double sideEnergy = 0.0;
+        double sideSlope = 0.0; // d E_side / d depth
+        if (depth > 0.0)
+        {
+            if (depth < w)
+            {
+                sideEnergy = 2.0 * k * l * depth * depth / (2.0 * w);
+                sideSlope = 2.0 * k * l * depth / w;
+            }
+            else
+            {
+                sideEnergy = 2.0 * k * l * (depth - w / 2.0);
+                sideSlope = 2.0 * k * l;
+            }
+        }
+        if (forceOnVertex != nullptr)
+        {
+            Matrix r_unit(3, 1);
+            get_unit_vector(diffVec, r_unit);
+            Matrix bondForce = -k * (distance - l) * r_unit;
+            // depth = p_z - x_z, so -dE_side/dx_z = +sideSlope: up, out of the wall
+            bondForce.set(2, 0, bondForce(2, 0) + sideSlope);
+            *forceOnVertex = bondForce;
+        }
+        return 0.5 * k * pow(distance - l, 2) + sideEnergy;
+    }
+
+    // The plain bond (scaffoldingBondSigned = false): the distance, whichever
+    // side the vertex is on. Or harmonicBondSideWidth = 0: the legacy signed
+    // distance of getDistance(), negative when the vertex is below its point.
+    double distance = diffVec.calculate_norm();
+    if (param.scaffoldingBondSigned && diffVec(2, 0) < 0.0)
+    {
+        distance = -distance;
+    }
+    if (forceOnVertex != nullptr)
+    {
+        // force = - k * (r - l) * normalize(vertexvec - splinepointvec)
+        Matrix r_unit(3, 1);
+        get_unit_vector(diffVec, r_unit);
+        // If distance < 0.0, this means that the scaffolding points are above the plane
+        // If using standard harmonic bonding equation, it would push the membrane further up
+        // However because we do not want any overlapping between the membrane and the scaffolding
+        // This is set to negative of original harmonic bond force in this case.
+        Matrix bondForce(3, 1, true);
+        if (distance > 0.0)
+        {
+            bondForce = -param.springConst * (distance - param.lbond) * r_unit;
+        }
+        else
+        {
+            bondForce = param.springConst * (distance - param.lbond) * r_unit;
+        }
+        *forceOnVertex = bondForce;
+    }
+    // energy = 0.5 * k * (r - l)^2
+    return 0.5 * param.springConst * pow(distance - param.lbond, 2);
+}
+
 /**
  *
  * @brief Calculates the energy and force due to the harmonic bond between scaffold points and membrane vertices.
@@ -1190,39 +1276,8 @@ double Mesh::calculate_scaffolding_energy_force(bool doLocalSearch, bool addToVe
             // An inactive point of the protein assembly, bonded to nothing.
             continue;
         }
-        double distance = getDistance(param.scaffoldingPoints[i], vertices[index]);
-        if (!param.scaffoldingBondSigned)
-        {
-            // The plain bond: the distance, whichever side the vertex is on.
-            distance = std::fabs(distance);
-        }
-        // @test get absolute distance
-        // distance = abs(distance);
-
-        // calculate energy = 0.5 * k * (r - l)^2
-        totalEnergy += 0.5 * param.springConst * pow(distance - param.lbond, 2);
-
-        // vertices[index].energy.EnergySpline = 0.5 * springConst * (distance - lbond) * (distance - lbond);
-        // vertices[index].energy.EnergyTotal += vertices[index].energy.EnergySpline;
-        // calculate force = - k * (r - l) * normalize(vertexvec- splinepointvec)
-        Matrix r_unit(3, 1);
-        get_unit_vector(vertices[index].coord - param.scaffoldingPoints[i], r_unit);
-
-        // If distance < 0.0, this means that the scaffolding points are above the plane
-        // If using standard harmonic bonding equation, it would push the membrane further up
-        // However because we do not want any overlapping between the membrane and the scaffolding
-        // This is set to negative of original harmonic bond force in this case.
         Matrix bondForce(3, 1, true);
-        if (distance > 0.0)
-        {
-            bondForce = -param.springConst * (distance - param.lbond) * r_unit;
-        }
-        else
-        {
-            //adapt negative distance using:
-            bondForce = param.springConst * (distance - param.lbond) * r_unit;
-            //vertices[index].force.forceHarmonicBond = param.springConst * (distance + param.lbond) * r_unit;
-        }
+        totalEnergy += scaffolding_vertex_bond(param.scaffoldingPoints[i], vertices[index].coord, &bondForce);
         vertices[index].force.forceHarmonicBond += bondForce;
         // Add harmonic bond force to total nodal force
         if (addToVertexTotal)

@@ -47,6 +47,9 @@ std::ostream& operator<<(std::ostream& os, const Param& param)
     os << "isNCGstuck: " << param.isNCGstuck << std::endl;
     os << "gamaShape: " << param.gamaShape << std::endl;
     os << "gamaArea: " << param.gamaArea << std::endl;
+    os << "regularizationBlendWidth: " << param.regularizationBlendWidth << std::endl;
+    os << "periodicGhostForceFolding: " << param.periodicGhostForceFolding << std::endl;
+    os << "harmonicBondSideWidth: " << param.harmonicBondSideWidth << std::endl;
     os << "usingRpi: " << param.usingRpi << std::endl;
     os << "xyzOutput: " << param.xyzOutput << std::endl;
     os << "meshpointOutput: " << param.meshpointOutput << std::endl;
@@ -97,6 +100,10 @@ std::ostream& operator<<(std::ostream& os, const Param& param)
     os << "creaseWallAngle: " << param.creaseWallAngle << std::endl;
     os << "creaseWallConstant: " << param.creaseWallConstant << std::endl;
     os << "surfaceSolver: " << param.surfaceSolver << std::endl;
+    os << "irregularPatchDepths: " << param.irregularPatchDepths[0] << ", "
+       << param.irregularPatchDepths[1] << ", " << param.irregularPatchDepths[2] << ", "
+       << param.irregularPatchDepths[3] << std::endl;
+    os << "irregularPatchTailCorrection: " << param.irregularPatchTailCorrection << std::endl;
     os << "irregularPatchDepthScale: " << param.irregularPatchDepthScale << std::endl;
     os << "edgeFlipEnabled: " << param.edgeFlipEnabled << std::endl;
     os << "edgeFlipAttemptRate: " << param.edgeFlipAttemptRate << std::endl;
