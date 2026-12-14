@@ -50,7 +50,6 @@ void Vertex::approximate_unit_normal_vector(std::vector<Face> &faces)
 
     for (int faceIndex : adjacentFaces){
         if (faces[faceIndex].normVector.get(2,0) > 0){
-            std::cout<<"REVERSE NORM VEC ON " << faceIndex <<std::endl;
             negative(faces[faceIndex].normVector, faces[faceIndex].normVector);
         }
         //std::cout << "-------------------------------" << std::endl;

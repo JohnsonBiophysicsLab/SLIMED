@@ -74,7 +74,11 @@ start=$(date +%s)
 seconds=$(python3 -c "print(int($RUN_HOURS*3600))")
 # TERM at the mark; KILL ten minutes later if the run has not stopped by itself (it stops within
 # one step and a checkpoint, seconds).
-timeout -s TERM -k 600 $seconds $BIN 2>&1 | grep --line-buffered -v '=====ITERATION' >> run.log
+# Kept out of run.log: the line per iteration, and "REVERSE NORM VEC ON <face>", which binaries built
+# before 10 December print at every step for each face normal turned once the bud overhangs (117.8
+# million lines, most of a 2.9 GB run.log, in the dt 0.12 run of 7 December; the print is gone
+# from src/mesh/Vertex.cpp since).
+timeout -s TERM -k 600 $seconds $BIN 2>&1 | grep --line-buffered -v -e '=====ITERATION' -e 'REVERSE NORM VEC' >> run.log
 rc=${PIPESTATUS[0]}
 kill $HB 2>/dev/null
 echo "$(date +%s) $(tail -1 inputassembly.csv | cut -d, -f1,2)" >> timing.txt
