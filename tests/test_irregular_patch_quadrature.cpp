@@ -273,13 +273,23 @@ TEST(IrregularPatchQuadratureTest, AnOutOfRangeDepthIsRejected)
 
 /**
  * @brief `irregularPatchDepths = 12, 8, 7, 7` without the tail correction is
- * the old evaluation, bit for bit.
+ * the old evaluation: the plain sum over the same levels, with no weight.
  *
  * Summed here with the plain kernel over the same rows, the way every run
- * before the correction did it, and compared exactly per face.
+ * before the correction did it, and compared per face to rounding. The two
+ * sums are the same arithmetic in the source, but the kernel is compiled once
+ * into the library with the weights as variables and once into this test
+ * with them folded to 1, and a compiler may round the two differently: GCC
+ * fuses multiply-adds across statements wherever the target has FMA, and
+ * need not fuse the same ones in both. With GCC 15 on the x86-64 CI runner
+ * the two differ in the last bit or two. A tail correction left on by
+ * mistake moves a face's area by 7e-11 of it at the least and its bending
+ * energy by 1e-5, against a tolerance of 1e-13.
  */
 TEST(IrregularPatchQuadratureTest, TheLegacyParametersReproduceThePlainTruncatedSum)
 {
+    // A few hundred terms a face, each off by a bit at most.
+    const double kSameSumTolerance = 1.0e-13;
     for (int i = 0; i < kExtraordinaryValenceCount; i++)
     {
         const int valence = kValences[i];
@@ -325,8 +335,10 @@ TEST(IrregularPatchQuadratureTest, TheLegacyParametersReproduceThePlainTruncated
                                                     area, volume);
                 }
             }
-            EXPECT_EQ(f.energy.energyCurvature, bending) << "N=" << valence << " face " << face;
-            EXPECT_EQ(f.elementArea, area) << "N=" << valence << " face " << face;
+            EXPECT_NEAR(f.energy.energyCurvature, bending, kSameSumTolerance * std::abs(bending))
+                << "N=" << valence << " face " << face;
+            EXPECT_NEAR(f.elementArea, area, kSameSumTolerance * std::abs(area))
+                << "N=" << valence << " face " << face;
         }
     }
 }

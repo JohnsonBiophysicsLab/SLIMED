@@ -51,17 +51,20 @@ jobs:
         run: |
           # Pin gcov to the compiler that produced the .gcno files rather than
           # to a hard-coded version, so a runner image bump cannot desync them.
+          # "inconsistent": with GCC 15, lcov 2 is given two end lines for the
+          # body of one TEST() and stops the capture on it. The test sources
+          # are pruned below in any case.
           gcov_tool="gcov-$(g++ -dumpversion | cut -d. -f1)"
           lcov --capture \
                --directory build \
                --gcov-tool "$gcov_tool" \
                --rc geninfo_unexecuted_blocks=1 \
-               --ignore-errors empty,mismatch,negative \
+               --ignore-errors empty,mismatch,negative,inconsistent \
                --output-file coverage.raw.info
 
           # Then prune noise (tests and system headers)
           lcov --remove coverage.raw.info '/usr/*' '*/tests/*' \
-               --ignore-errors unused \
+               --ignore-errors unused,inconsistent \
                --output-file coverage.info
           lcov --list coverage.info
 

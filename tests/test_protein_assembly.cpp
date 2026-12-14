@@ -1,4 +1,5 @@
 #include "test_protein_assembly.hpp"
+#include "test_one_thread.hpp"
 
 #include <cerrno>
 #include <functional>
@@ -1246,6 +1247,9 @@ std::unique_ptr<Fixture> strained_lattice_reporting(const std::string &energySou
 
 TEST(ProteinAssembly, TheLatticeEnergyIsRememberedOnlyForTheSameLattice)
 {
+    // The remembered energy is compared exactly with a fresh evaluation, and
+    // the lattice energy is an OpenMP reduction.
+    const slimed_test::OneThread one;
     std::unique_ptr<Fixture> f = strained_lattice_reporting("mesh");
     DynamicMesh &mesh = *f->mesh;
     // The routine itself, which never answers from memory.

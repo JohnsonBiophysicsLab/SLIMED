@@ -1,4 +1,5 @@
 #include "test_dynamics_checkpoint.hpp"
+#include "test_one_thread.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -15,10 +16,6 @@
 #include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 /**
  * Checkpoint and restart of run_dynamics_flat(). What can go wrong, and the
@@ -118,25 +115,7 @@ private:
 };
 
 /// One thread while it lives, so that two runs sum in the same order.
-struct OneThread
-{
-    OneThread()
-    {
-#ifdef _OPENMP
-        before = omp_get_max_threads();
-        omp_set_num_threads(1);
-#endif
-    }
-    ~OneThread()
-    {
-#ifdef _OPENMP
-        omp_set_num_threads(before);
-#endif
-    }
-    OneThread(const OneThread &) = delete;
-    OneThread &operator=(const OneThread &) = delete;
-    int before = 1;
-};
+using slimed_test::OneThread;
 
 std::string read_bytes(const std::string &path)
 {
@@ -924,6 +903,8 @@ TEST(DynamicsRestart, AStopRequestEndsTheRunWithACheckpointItContinuesFrom)
 
 TEST(DynamicsRestart, ARunThatNamesNoCheckpointKeyWritesNoneAndLeavesTheSignalAlone)
 {
+    // Two runs are compared byte for byte at the end.
+    const OneThread one;
     const Lines run = clamped_run(current_directory());
     TempDirectory scratch;
     using Handler = void (*)(int);
