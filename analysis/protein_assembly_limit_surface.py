@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import math
 import os
 import re
 import sys
@@ -128,6 +129,13 @@ class AssemblyLimitRun:
         self.interval = int(self.params.get("meshpointOutputInterval", 1))
         self.lface = float(self.params.get("lFace", 5.0))
         self.side = min(float(self.params.get("sideX", 100.0)), float(self.params.get("sideY", 100.0)))
+        # A periodic sheet: the generated mesh is the tile plus three image cells a side, and
+        # `side` is the tile's.
+        self.periodic = self.params.get("boundaryTypeX", "") == "Periodic" and \
+            self.params.get("boundaryTypeY", "") == "Periodic"
+        if self.periodic:
+            self.side = min(float(self.params["sideX"]) - 6.0 * self.lface,
+                            float(self.params["sideY"]) - 6.0 * math.sqrt(3.0) / 2.0 * self.lface)
         self.lbond = float(self.params.get("scaffoldingBondLength", 9.0))
         self.mode = self.params.get("proteinAssemblyMode", "rigid")
         self.in_plane = self.params.get("inPlaneDynamicsEnabled", "false") == "true"
@@ -148,6 +156,31 @@ class AssemblyLimitRun:
             self.face_frames[0] = read_faces(os.path.join(directory, f"{prefix}face.csv"))
         self._face_iterations = np.array(sorted(self.face_frames))
         self.faces = self.faces_at(0)
+        # The faces that carry energy (<prefix>mesh_faces.csv, copy flag 0).  The copies of the
+        # periodic image band are not re-mirrored after a flip and go stale: they are never drawn.
+        # A flip rewrites its two faces in place, so the flag stays with the face's index.
+        self.energy_face = None
+        flags = os.path.join(directory, f"{prefix}mesh_faces.csv")
+        if os.path.exists(flags):
+            with open(flags) as handle:
+                copy = np.array([int(line.split(",")[3]) for line in handle
+                                 if line.strip() and not line.startswith("#")]) == 1
+            if copy.any() and len(copy) == len(self.faces):
+                self.energy_face = ~copy
+        # The box of every frame (<prefix>box.csv of an elastic-box run), else the tile as built.
+        self.box = None
+        if self.periodic:
+            tile = (float(self.params["sideX"]) - 6.0 * self.lface,
+                    float(self.params["sideY"]) - 6.0 * math.sqrt(3.0) / 2.0 * self.lface)
+            self.box = np.tile(np.array(tile), (self.n_frames, 1))
+            log = os.path.join(directory, f"{prefix}box.csv")
+            if os.path.exists(log):
+                rows = np.genfromtxt(log, delimiter=",", names=True)
+                at = np.searchsorted(rows["iteration"], self.frame_iterations, side="right") - 1
+                at = np.clip(at, 0, len(rows) - 1)
+                self.box = np.column_stack([rows["boxLengthX_nm"][at], rows["boxLengthY_nm"][at]])
+            own = self.frames[0][np.unique(self.faces if self.energy_face is None else self.faces[self.energy_face])]
+            self.box_centre = 0.5 * (own[:, :2].min(axis=0) + own[:, :2].max(axis=0))
 
         types = read_vertex_types(os.path.join(directory, f"{prefix}vertex_type_begin.csv"))
         self.free = types[:, 3] == 0
@@ -193,10 +226,28 @@ class AssemblyLimitRun:
         return surface
 
     def fine_faces_at(self, k):
-        return self.surface_at(k).faces
+        """The fine triangulation of frame k; on a periodic sheet, of its energy faces only."""
+        fine = self.surface_at(k).faces
+        if self.energy_face is None:
+            return fine
+        # each level appends the four children of every face in four blocks, in face order
+        parent = np.arange(len(fine))
+        for level in range(self.depth, 0, -1):
+            parent %= len(self.faces) * 4 ** (level - 1)
+        return fine[self.energy_face[parent]]
+
+    def box_at(self, k):
+        """(centre x, centre y, length x, length y) of the periodic box in frame k, or None."""
+        if self.box is None:
+            return None
+        lx, ly = self.box[k]
+        cx, cy = self.box_centre * self.box[k] / self.box[0]
+        return float(cx), float(cy), float(lx), float(ly)
 
     def control_edges_at(self, k):
         faces = self.faces_at(k)
+        if self.energy_face is not None:
+            faces = faces[self.energy_face]
         edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
         edges.sort(axis=1)
         return np.unique(edges, axis=0)

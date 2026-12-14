@@ -16,6 +16,8 @@
                               that should share one scale
              --bonds <csv>    explicit lattice bonds (i,j per line, header) in place of the
                               distance cutoff; drawn in both views (a cracked lattice)
+             --marker-scale F monomer marker area and line widths of the lattice times F
+                              (0.25 for a lattice of thousands, whose markers otherwise merge)
 
 Both GIFs are one panel, 7 x 6 inches, Arial throughout, no title or legend,
 only a time stamp "t = 12.0 µs, 45/109" (time, assembled monomers / total)
@@ -135,12 +137,20 @@ class Scene:
         self.indices = indices
         self.crop = crop
         self.margin = 1.5 * run.lface
-        self.cutoff = run.lattice_bond_length()
         # Explicit lattice bonds (monomer index pairs, from --bonds): drawn
         # instead of the distance-cutoff pairs, so a lattice with broken
         # bonds (a crack) is drawn with them missing.
         self.bonds = None if bonds is None else np.asarray(bonds, dtype=int).reshape(-1, 2)
+        self._cutoff = None
         self.cache = {}
+
+    @property
+    def cutoff(self):
+        """Distance cutoff of the lattice bonds, found on first use: it compares every pair of
+        monomers in every frame, which a lattice of thousands with its own --bonds need not pay."""
+        if self._cutoff is None:
+            self._cutoff = self.run.lattice_bond_length()
+        return self._cutoff
 
     def pairs(self, rows):
         """Row index pairs of the lattice bonds among the monomers in `rows`."""
@@ -156,21 +166,43 @@ class Scene:
         if k not in self.cache:
             run, reach = self.run, self.crop + self.margin
             limit = run.limit_points(k)
-            inside = (np.abs(limit[:, 0]) < reach) & (np.abs(limit[:, 1]) < reach)
+            far = run.far_mean(k, limit)
             fine = run.fine_faces_at(k)
+            xyz = run.frames[k]
+            edges = run.control_edges_at(k)
+            segments = np.stack([xyz[edges[:, 0]], xyz[edges[:, 1]]], axis=1)
+            box = run.box_at(k)
+            if box is not None:
+                # A periodic sheet: the energy faces are one tile with a ragged, drifting edge.
+                # Copies of it shifted by the box fill the window.
+                used = np.unique(fine)
+                remap = -np.ones(limit.shape[0], dtype=np.int64)
+                remap[used] = np.arange(used.size)
+                tile, tile_faces = limit[used], remap[fine]
+                lo, hi = tile[:, :2].min(axis=0), tile[:, :2].max(axis=0)
+                points, faces, lines = [], [], []
+                for i in (-1, 0, 1):
+                    for j in (-1, 0, 1):
+                        shift = np.array([i * box[2], j * box[3], 0.0])
+                        if ((lo + shift[:2] > reach) | (hi + shift[:2] < -reach)).any():
+                            continue
+                        faces.append(tile_faces + sum(len(p) for p in points))
+                        points.append(tile + shift)
+                        lines.append(segments + shift)
+                limit, fine, segments = np.concatenate(points), np.concatenate(faces), np.concatenate(lines)
+            inside = (np.abs(limit[:, 0]) < reach) & (np.abs(limit[:, 1]) < reach)
             fine = fine[inside[fine].all(axis=1)]
             used = np.unique(fine)
             remap = -np.ones(limit.shape[0], dtype=np.int64)
             remap[used] = np.arange(used.size)
-            xyz = run.frames[k]
-            near = (np.abs(xyz[:, 0]) < reach) & (np.abs(xyz[:, 1]) < reach)
-            edges = run.control_edges_at(k)
+            near = (np.abs(segments[:, :, :2]) < reach).all(axis=(1, 2))
             self.cache[k] = {
                 "points": limit[used],                 # cropped limit points
                 "faces": remap[fine],                  # their triangles
-                "far": run.far_mean(k, limit),
+                "far": far,
                 "rows": run.proteins_at(k),
-                "edges": edges[near[edges].all(axis=1)],
+                "segments": segments[near],            # the control mesh's edges, (n, 2, 3)
+                "box": box,
             }
         return self.cache[k]
 
@@ -234,6 +266,7 @@ def topdown(run, scene, args):
     norm = Normalize(vmin, vmax)
     crop = scene.crop
     pc = run.protein_columns
+    ms, lw = args.marker_scale, math.sqrt(args.marker_scale)
     fig = plt.figure(figsize=(7.0, 6.0), dpi=args.dpi)
     ax = fig.add_axes([0.13, 0.13, 0.68, 0.84])
     cax = fig.add_axes([0.84, 0.13, 0.035, 0.84])
@@ -247,7 +280,12 @@ def topdown(run, scene, args):
         data = scene.frame(k)
         points, rows = data["points"], data["rows"]
         ax.cla()
-        tri = mtri.Triangulation(points[:, 0], points[:, 1], data["faces"])
+        # Seen from above: the triangles are drawn from the lowest to the highest, so that where
+        # the surface overhangs (a bud past its equator) the top side covers the underside. For a
+        # surface that is a height over the plane the order changes nothing.
+        faces = np.asarray(data["faces"])
+        faces = faces[np.argsort(points[faces, 2].mean(axis=1), kind="stable")]
+        tri = mtri.Triangulation(points[:, 0], points[:, 1], faces)
         h = points[:, 2] - data["far"]
         ax.tripcolor(tri, h, shading="gouraud", cmap=HEIGHT_CMAP, norm=norm, rasterized=True)
         if len(rows):
@@ -257,10 +295,17 @@ def topdown(run, scene, args):
                 if len(pairs):
                     pxy = rows[:, [pc["x"], pc["y"]]]
                     ax.add_collection(LineCollection(np.stack([pxy[pairs[:, 0]], pxy[pairs[:, 1]]], axis=1),
-                                                     colors="#303030", linewidths=1.0, zorder=4))
-            ax.scatter(rows[:, pc["x"]], rows[:, pc["y"]], s=22,
-                       c=monomer_colours(len(rows), run.n_monomers),
-                       edgecolors="k", linewidths=0.5, zorder=5)
+                                                     colors="#303030", linewidths=1.0 * lw, zorder=4))
+            top_last = np.argsort(rows[:, pc["z"]], kind="stable")  # the same order for the monomers
+            ax.scatter(rows[top_last, pc["x"]], rows[top_last, pc["y"]], s=22 * ms,
+                       c=monomer_colours(len(rows), run.n_monomers)[top_last],
+                       edgecolors="k", linewidths=0.5 * lw, zorder=5)
+        if data["box"] is not None:
+            # the periodic box of this frame (an elastic box changes size)
+            from matplotlib.patches import Rectangle
+            cx, cy, lx, ly = data["box"]
+            ax.add_patch(Rectangle((cx - lx / 2, cy - ly / 2), lx, ly, fill=False, edgecolor="white",
+                                   linewidth=1.2, linestyle=(0, (4, 3)), zorder=6))
         ax.set_xlim(-crop, crop)
         ax.set_ylim(-crop, crop)
         ax.set_aspect("equal")
@@ -289,6 +334,7 @@ def sideview(run, scene, args):
     crop = scene.crop
     z_lo, z_hi = args.z_range or scene.z_range()
     pc = run.protein_columns
+    ms, lw = args.marker_scale, math.sqrt(args.marker_scale)
     fig = plt.figure(figsize=(7.0, 6.0), dpi=args.dpi)
     ax = fig.add_axes([-0.07, -0.02, 1.0, 1.04], projection="3d", computed_zorder=False)
     ax.set_proj_type("ortho")
@@ -309,14 +355,14 @@ def sideview(run, scene, args):
             else:
                 anchors = xyz[rows[:, pc["vertex"]].astype(int)]
             segments = np.stack([np.column_stack([px, py, pz]), anchors], axis=1)
-            ax.add_collection3d(Line3DCollection(segments, colors="0.45", linewidths=0.7, zorder=1))
+            ax.add_collection3d(Line3DCollection(segments, colors="0.45", linewidths=0.7 * lw, zorder=1))
             pairs = scene.pairs(rows)
             if len(pairs):
                 p = np.column_stack([px, py, pz])
                 ax.add_collection3d(Line3DCollection(np.stack([p[pairs[:, 0]], p[pairs[:, 1]]], axis=1),
-                                                     colors="#303030", linewidths=1.2, zorder=2))
-            ax.scatter(px, py, pz, s=26, c=monomer_colours(len(rows), run.n_monomers),
-                       edgecolors="k", linewidths=0.5, depthshade=False, zorder=3)
+                                                     colors="#303030", linewidths=1.2 * lw, zorder=2))
+            ax.scatter(px, py, pz, s=26 * ms, c=monomer_colours(len(rows), run.n_monomers),
+                       edgecolors="k", linewidths=0.5 * lw, depthshade=False, zorder=3)
         # (a) the limit surface, coloured by height above the far field.
         if with_surface:
             x, y, z = points[:, 0], points[:, 1], points[:, 2]
@@ -324,9 +370,8 @@ def sideview(run, scene, args):
                                    linewidth=0.0, edgecolor="none", antialiased=False, shade=False, zorder=4)
             surf.set_array((z - far)[data["faces"]].mean(axis=1))
         # (b) the control mesh.
-        e = data["edges"]
-        ax.add_collection3d(Line3DCollection(np.stack([xyz[e[:, 0]], xyz[e[:, 1]]], axis=1),
-                                             colors="0.15", linewidths=0.35, alpha=0.45, zorder=5))
+        ax.add_collection3d(Line3DCollection(data["segments"], colors="0.15", linewidths=0.35, alpha=0.45,
+                                             zorder=5))
         ax.set_xlim(-crop, crop)
         ax.set_ylim(-crop, crop)
         ax.set_zlim(z_lo, z_hi)
@@ -381,6 +426,9 @@ def main():
     parser.add_argument("--depth", type=int, default=3)
     parser.add_argument("--stride", type=int, default=None)
     parser.add_argument("--max-frames", type=int, default=100)
+    parser.add_argument("--first-frame", type=int, default=0,
+                        help="start at this trajectory frame (a close-up of the end of a run); "
+                             "--stride and --max-frames then apply to the frames from there on")
     parser.add_argument("--crop", type=float, default=None)
     parser.add_argument("--fps", type=int, default=12)
     parser.add_argument("--dpi", type=int, default=100)
@@ -400,22 +448,27 @@ def main():
     parser.add_argument("--bonds", default=None,
                         help="CSV of monomer index pairs (i,j) to draw as the lattice bonds instead of the "
                              "distance-cutoff pairs; the topdown view then draws them too")
+    parser.add_argument("--marker-scale", type=float, default=1.0,
+                        help="monomer marker area times this, lattice line widths times its square root")
     parser.add_argument("--output", default=None)
     parser.add_argument("--quiet", dest="verbose", action="store_false")
     args = parser.parse_args()
 
     style()
     run = AssemblyLimitRun(args.directory, args.prefix, args.depth)
-    indices = frame_indices(run.n_frames, args.stride, args.max_frames)
+    first = min(max(0, args.first_frame), run.n_frames - 1)
+    indices = [first + k for k in frame_indices(run.n_frames - first, args.stride, args.max_frames)]
     crop = args.crop if args.crop else default_crop(run)
     bonds = None
     if args.bonds:
-        bonds = np.loadtxt(args.bonds, delimiter=",", skiprows=1, dtype=int)
+        # the first two columns; a third (the bond's kind, analysis/nerdss_lattice) is ignored
+        bonds = np.loadtxt(args.bonds, delimiter=",", skiprows=1, dtype=int, usecols=(0, 1))
     scene = Scene(run, indices, crop, bonds)
     if args.verbose:
         print(f"{args.directory}: {run.n_frames} trajectory frames -> {len(indices)} GIF frames, "
               f"depth {run.depth} ({len(scene.frame(indices[0])['faces'])} triangles in |x|,|y| < {crop:g} nm), "
-              f"lattice bond cutoff {scene.cutoff:.2f} nm", flush=True)
+              + (f"{len(scene.bonds)} lattice bonds from {args.bonds}" if scene.bonds is not None
+                 else f"lattice bond cutoff {scene.cutoff:.2f} nm"), flush=True)
     if args.view == "topdown":
         images = topdown(run, scene, args)
         output = args.output or os.path.join(args.directory, "topdown_limit.gif")
