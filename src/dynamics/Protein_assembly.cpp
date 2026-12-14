@@ -2115,3 +2115,436 @@ void ProteinAssembly::load_state(slimed::BinaryReader &in)
     logHeaderWritten = true;
     frameHeaderWritten = true;
 }
+
+void ProteinAssembly::load_seed(const slimed::DynamicsSeed &seed)
+{
+    Param &param = mesh.param;
+    const std::string where = "[ProteinAssembly::load_seed] ";
+    const int n = monomer_count();
+    if (n == 0 || referencePoints.size() != static_cast<std::size_t>(n) || bonds.size() != static_cast<std::size_t>(n))
+    {
+        throw std::runtime_error(where + "the lattice has not been set up.");
+    }
+    const int nActive = static_cast<int>(seed.subunits.size());
+    if (nActive == 0 || nActive > n)
+    {
+        throw std::runtime_error(where + "the seed holds " + std::to_string(nActive) + " subunits; the lattice has " +
+                                 std::to_string(n) + " monomers.");
+    }
+
+    // The seed against the lattice: every subunit a monomer of it, once,
+    // and each after the first bonded to one before it, as a cluster grown
+    // on this lattice is.
+    {
+        std::vector<char> listed(n, 0);
+        for (int k = 0; k < nActive; k++)
+        {
+            const slimed::DynamicsSeedSubunit &subunit = seed.subunits[k];
+            const int i = subunit.monomer;
+            if (i < 0 || i >= n)
+            {
+                throw std::runtime_error(where + "the seed names monomer " + std::to_string(i) +
+                                         "; the lattice has " + std::to_string(n) + ".");
+            }
+            if (listed[i])
+            {
+                throw std::runtime_error(where + "the seed lists monomer " + std::to_string(i) + " twice.");
+            }
+            const double length = std::sqrt(subunit.normal[0] * subunit.normal[0] + subunit.normal[1] * subunit.normal[1] +
+                                            subunit.normal[2] * subunit.normal[2]);
+            if (!(length > 0.5) || !(length < 2.0))
+            {
+                throw std::runtime_error(where + "the normal of monomer " + std::to_string(i) + " is not a unit vector.");
+            }
+            if (k > 0)
+            {
+                bool attached = false;
+                for (const int j : bonds[i])
+                {
+                    attached = attached || listed[j];
+                }
+                if (!attached)
+                {
+                    throw std::runtime_error(where + "monomer " + std::to_string(i) +
+                                             " is bonded to none of the subunits listed before it: the seed is not "
+                                             "of a cluster grown on this lattice.");
+                }
+            }
+            listed[i] = 1;
+        }
+    }
+
+    // Back to what setup() left before it placed its first monomer, then
+    // the seed's cluster in the seed's order.
+    param.scaffoldingPoints = referencePoints;
+    if (!rigid())
+    {
+        for (int i = 0; i < n; i++)
+        {
+            mesh.gagSubunits[i].rotation = referenceRotations[i];
+        }
+    }
+    mesh.scaffoldingPointActive.assign(n, 0);
+    addOrder.clear();
+    addIteration.clear();
+    rigidTranslation = Matrix(3, 1, true);
+    seedFit = SeedFit();
+    seedFit.subunits = nActive;
+    for (const slimed::DynamicsSeedSubunit &subunit : seed.subunits)
+    {
+        const int i = subunit.monomer;
+        param.scaffoldingPoints[i] = column3(subunit.position[0], subunit.position[1], subunit.position[2]);
+        mesh.scaffoldingPointActive[i] = 1;
+        addOrder.push_back(i);
+        addIteration.push_back(static_cast<int>(subunit.addedAt));
+    }
+
+    if (rigid())
+    {
+        // One translation of the whole lattice, assembled or not.
+        Matrix shift(3, 1, true);
+        for (const int i : addOrder)
+        {
+            shift += position(i) - referencePoints[i];
+        }
+        shift /= static_cast<double>(nActive);
+        for (const int i : addOrder)
+        {
+            seedFit.rigidMismatch =
+                std::max(seedFit.rigidMismatch, (position(i) - referencePoints[i] - shift).calculate_norm());
+        }
+        for (int i = 0; i < n; i++)
+        {
+            param.scaffoldingPoints[i] = referencePoints[i] + shift;
+        }
+        rigidTranslation = shift;
+    }
+    else
+    {
+        // Every frame as base[k] turned by angle[k] about the logged normal.
+        std::vector<lattice_kernel::Pose> poseOf = poses();
+        std::vector<std::array<double, 3>> axis(nActive);
+        std::vector<std::array<double, 9>> base(nActive);
+        for (int k = 0; k < nActive; k++)
+        {
+            const slimed::DynamicsSeedSubunit &subunit = seed.subunits[k];
+            const int i = subunit.monomer;
+            Matrix unit = column3(subunit.normal[0], subunit.normal[1], subunit.normal[2]);
+            unit /= unit.calculate_norm();
+            const double a[3] = {unit(0, 0), unit(1, 0), unit(2, 0)};
+            // The frame that puts the reference normal on the logged one by
+            // the shortest turn...
+            const Matrix aligned = rotation_aligning(referenceRotations[i] * bodyNormals[i], unit);
+            // ... and the turn about the normal that brings the reference
+            // bond directions closest to the neighbours as they stand: the
+            // angle phi maximizing sum_j (Rot(a, phi) u_j) . v_j.
+            double sinSum = 0.0;
+            double cosSum = 0.0;
+            for (const int j : bonds[i])
+            {
+                if (!is_active(j))
+                {
+                    continue;
+                }
+                const Matrix reference = aligned * (referencePoints[j] - referencePoints[i]);
+                const Matrix current = position(j) - position(i);
+                const double referenceLength = reference.calculate_norm();
+                const double currentLength = current.calculate_norm();
+                if (!(referenceLength > 0.0) || !(currentLength > 0.0))
+                {
+                    continue;
+                }
+                const double u[3] = {reference(0, 0) / referenceLength, reference(1, 0) / referenceLength,
+                                     reference(2, 0) / referenceLength};
+                const double v[3] = {current(0, 0) / currentLength, current(1, 0) / currentLength,
+                                     current(2, 0) / currentLength};
+                const double au = a[0] * u[0] + a[1] * u[1] + a[2] * u[2];
+                const double av = a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+                cosSum += u[0] * v[0] + u[1] * v[1] + u[2] * v[2] - au * av;
+                sinSum += (a[1] * u[2] - a[2] * u[1]) * v[0] + (a[2] * u[0] - a[0] * u[2]) * v[1] +
+                          (a[0] * u[1] - a[1] * u[0]) * v[2];
+            }
+            const double phi = (sinSum == 0.0 && cosSum == 0.0) ? 0.0 : std::atan2(sinSum, cosSum);
+            const Matrix rotation = rotation_from_axis_angle(unit, phi) * aligned * referenceRotations[i];
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    base[k][3 * r + c] = rotation(r, c);
+                }
+                axis[k][r] = a[r];
+            }
+        }
+
+        // The lattice energy and the torque about each normal (minus the
+        // energy's derivative in that angle) at the given angles.
+        std::vector<double> generalized(6 * static_cast<std::size_t>(n), 0.0);
+        auto evaluate = [&](const std::vector<double> &phi, std::vector<double> &torque) {
+            for (int k = 0; k < nActive; k++)
+            {
+                const int i = addOrder[k];
+                const double theta[3] = {phi[k] * axis[k][0], phi[k] * axis[k][1], phi[k] * axis[k][2]};
+                rotate_pose(base[k].data(), theta, poseOf[i].rotation);
+            }
+            const double energy = latticeTerms.empty() ? 0.0 : lattice_forces_at(poseOf, generalized);
+            for (int k = 0; k < nActive; k++)
+            {
+                const double *g = &generalized[6 * static_cast<std::size_t>(addOrder[k]) + 3];
+                torque[k] = latticeTerms.empty() ? 0.0 : g[0] * axis[k][0] + g[1] * axis[k][1] + g[2] * axis[k][2];
+            }
+            return energy;
+        };
+        auto dot = [](const std::vector<double> &x, const std::vector<double> &y) {
+            double sum = 0.0;
+            for (std::size_t k = 0; k < x.size(); k++)
+            {
+                sum += x[k] * y[k];
+            }
+            return sum;
+        };
+
+        std::vector<double> angle(nActive, 0.0);
+        std::vector<double> torque(nActive, 0.0);
+        double energy = evaluate(angle, torque);
+        seedFit.energyAfterGuess = energy;
+
+        // Conjugate gradients (Polak-Ribiere, restarted when it stops
+        // pointing downhill). The line search takes one trial step, reads
+        // the slope there and goes to where the two slopes say the minimum
+        // along the line is, which is exact for a quadratic energy; a step
+        // that does not lower the energy is shortened. The first trial is
+        // the inverse of a bound on the stiffness about a normal.
+        int maxDegree = 0;
+        for (const std::vector<int> &adjacency : bonds)
+        {
+            maxDegree = std::max(maxDegree, static_cast<int>(adjacency.size()));
+        }
+        const double d = std::max(param.proteinAssemblyInterfaceDistance, 1.0e-6);
+        const double stiffness = std::max(1.0, maxDegree * (2.0 * param.gagKtheta + param.gagKphi + param.gagKomega +
+                                                            param.gagKsigma * d * d));
+        // A torque this small is an angle of about 1e-8 rad from the minimum,
+        // the last digit the frame's positions are printed with. Below it the
+        // energy differences the line search compares are rounding, so the
+        // search also stops when twenty steps in a row have gained less than
+        // a part in 1e13 of the energy.
+        const double torqueTolerance = 1.0e-8 * stiffness;
+        int stalled = 0;
+        double step = 1.0 / stiffness;
+        std::vector<double> direction = torque;
+        std::vector<double> trial(nActive, 0.0);
+        std::vector<double> trialTorque(nActive, 0.0);
+        std::vector<double> second(nActive, 0.0);
+        std::vector<double> secondTorque(nActive, 0.0);
+        bool steepest = true;
+        const int maxIterations = 20000;
+        while (seedFit.iterations < maxIterations)
+        {
+            double largest = 0.0;
+            for (const double t : torque)
+            {
+                largest = std::max(largest, std::fabs(t));
+            }
+            if (largest <= torqueTolerance)
+            {
+                break;
+            }
+            double slope = dot(torque, direction);
+            if (!(slope > 0.0))
+            {
+                direction = torque;
+                slope = dot(torque, torque);
+                steepest = true;
+            }
+            bool moved = false;
+            double trialEnergy = energy;
+            double taken = step;
+            for (int shortening = 0; shortening < 40 && !moved; shortening++)
+            {
+                for (int k = 0; k < nActive; k++)
+                {
+                    trial[k] = angle[k] + step * direction[k];
+                }
+                trialEnergy = evaluate(trial, trialTorque);
+                taken = step;
+                // Where the slope along the line, read at 0 and at the
+                // trial, crosses zero.
+                const double trialSlope = dot(trialTorque, direction);
+                double best = (slope - trialSlope > 0.0) ? step * slope / (slope - trialSlope) : 2.0 * step;
+                best = std::min(std::max(best, 0.1 * step), 10.0 * step);
+                if (std::fabs(best - step) > 0.05 * step)
+                {
+                    for (int k = 0; k < nActive; k++)
+                    {
+                        second[k] = angle[k] + best * direction[k];
+                    }
+                    const double secondEnergy = evaluate(second, secondTorque);
+                    if (secondEnergy < trialEnergy)
+                    {
+                        trial.swap(second);
+                        trialTorque.swap(secondTorque);
+                        trialEnergy = secondEnergy;
+                        taken = best;
+                    }
+                }
+                if (trialEnergy <= energy - 1.0e-4 * taken * slope)
+                {
+                    moved = true;
+                }
+                else
+                {
+                    step = 0.25 * std::min(step, best);
+                }
+            }
+            if (!moved)
+            {
+                if (steepest)
+                {
+                    break; // no lower energy along the torque itself: at the floor of the arithmetic
+                }
+                direction = torque;
+                steepest = true;
+                step = 1.0 / stiffness;
+                continue;
+            }
+            seedFit.iterations++;
+            stalled = (energy - trialEnergy > 1.0e-13 * std::fabs(energy)) ? 0 : stalled + 1;
+            if (stalled >= 20)
+            {
+                angle = trial;
+                torque = trialTorque;
+                energy = trialEnergy;
+                break;
+            }
+            double numerator = 0.0;
+            for (int k = 0; k < nActive; k++)
+            {
+                numerator += trialTorque[k] * (trialTorque[k] - torque[k]);
+            }
+            const double beta = std::max(0.0, numerator / dot(torque, torque));
+            for (int k = 0; k < nActive; k++)
+            {
+                direction[k] = trialTorque[k] + beta * direction[k];
+            }
+            steepest = (beta == 0.0);
+            angle = trial;
+            torque = trialTorque;
+            energy = trialEnergy;
+            step = taken;
+        }
+        // The poses at the angles kept (the last evaluation may have been a
+        // refused trial).
+        energy = evaluate(angle, torque);
+        seedFit.energyAfterFit = energy;
+        for (int k = 0; k < nActive; k++)
+        {
+            seedFit.maxTorque = std::max(seedFit.maxTorque, std::fabs(torque[k]));
+            seedFit.maxTurn = std::max(seedFit.maxTurn, std::fabs(angle[k]));
+            const int i = addOrder[k];
+            for (int r = 0; r < 3; r++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    mesh.gagSubunits[i].rotation.set(r, c, poseOf[i].rotation[3 * r + c]);
+                }
+            }
+        }
+        latticeEnergy = energy;
+    }
+    mesh.invalidate_gag_scaffolding_internal_energy();
+
+    // The foot points: the closest ones for everybody, then the logged one
+    // wherever the seed gives it and its face still has those corners.
+    mesh.set_scaffolding_vertices_correspondence();
+    if (mesh.scaffolding_binds_surface())
+    {
+        for (const slimed::DynamicsSeedSubunit &subunit : seed.subunits)
+        {
+            const int i = subunit.monomer;
+            bool placed = false;
+            if (subunit.face >= 0 && subunit.face < static_cast<int>(mesh.faces.size()) &&
+                i < static_cast<int>(mesh.scaffoldingSurfaceBindings.size()))
+            {
+                const std::vector<int> &corners = mesh.faces[subunit.face].adjacentVertices;
+                double bary[3] = {0.0, 0.0, 0.0};
+                int matched = 0;
+                for (int k = 0; k < 3; k++)
+                {
+                    for (int j = 0; j < 3; j++)
+                    {
+                        if (corners[k] == subunit.corner[j])
+                        {
+                            bary[k] = subunit.bary[j];
+                            matched++;
+                        }
+                    }
+                }
+                ScaffoldSurfaceBinding binding;
+                if (matched == 3)
+                {
+                    mesh.place_surface_binding(binding, subunit.face, bary);
+                    if (mesh.fill_surface_binding(binding))
+                    {
+                        mesh.scaffoldingSurfaceBindings[i] = binding;
+                        const int dominant = (bary[0] >= bary[1] && bary[0] >= bary[2]) ? 0 : (bary[1] >= bary[2] ? 1 : 2);
+                        param.scaffoldingPoints_correspondingVertexIndex[i] = corners[dominant];
+                        placed = true;
+                    }
+                }
+            }
+            (placed ? seedFit.loggedFootPoints : seedFit.closestFootPoints)++;
+        }
+        mesh.set_scaffolding_insertion_curvature();
+    }
+
+    // Counters as the frame had them; everything of the implicit step
+    // starts over.
+    attempts = (seed.attempts >= 0) ? seed.attempts : nActive - 1;
+    accepted = (seed.accepted >= 0) ? seed.accepted : nActive - 1;
+    rejected = (seed.rejected >= 0) ? seed.rejected : 0;
+    lastTrialMonomer = (nActive > 1) ? addOrder.back() : -1;
+    lastTrialEnergy = 0.0;
+    lastTrialProbability = 1.0;
+    lastTrialAccepted = nActive > 1;
+    lastNewtonIterations = 0;
+    lastSolverIterations = 0;
+    newtonIterationsSinceLog = 0;
+    solverIterationsSinceLog = 0;
+    relaxationsSinceLog = 0;
+    lastStepCapped = false;
+    cappedSteps = 0;
+    implicitSteps = 0;
+    solverCeilingHits = 0;
+    negativeCurvatureStops = 0;
+    factorBuilds = 0;
+    latticeFactor = BlockCholesky();
+    factorActiveCount = -1;
+    factorTimeStep = 0.0;
+    factorStale = true;
+    factorFresh = false;
+    factorFreshIterations = 0;
+    factorExcessIterations = 0;
+    factorPoses.clear();
+    membraneForceOnPoints.clear();
+    logHeaderWritten = false;
+    frameHeaderWritten = false;
+
+    std::cout << "[ProteinAssembly] Seeded with " << nActive << " of " << n << " monomers";
+    if (rigid())
+    {
+        std::cout << "; lattice translated by (" << rigidTranslation(0, 0) << ", " << rigidTranslation(1, 0) << ", "
+                  << rigidTranslation(2, 0) << ") nm, largest mismatch " << seedFit.rigidMismatch << " nm";
+    }
+    else
+    {
+        std::cout << "; frames fitted about the logged normals: lattice energy " << seedFit.energyAfterGuess
+                  << " pN.nm from the bond directions, " << seedFit.energyAfterFit << " after "
+                  << seedFit.iterations << " minimization steps (largest turn " << seedFit.maxTurn
+                  << " rad, largest remaining torque " << seedFit.maxTorque << " pN.nm)";
+    }
+    if (mesh.scaffolding_binds_surface())
+    {
+        std::cout << "; " << seedFit.loggedFootPoints << " foot points as logged, " << seedFit.closestFootPoints
+                  << " at the closest surface point";
+    }
+    std::cout << "." << std::endl;
+}

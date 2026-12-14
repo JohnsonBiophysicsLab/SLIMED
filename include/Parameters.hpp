@@ -143,6 +143,22 @@ struct Param
      * "Checkpoint and restart".
      */
     bool checkpointKeysGiven = false;
+    /**
+     * @brief A seed state the dynamics driver starts from instead of the
+     * flat sheet (io/Dynamics_seed.hpp): the control points, the
+     * connectivity, the box and the assembled subunits of one trajectory
+     * frame of an earlier run, in a text file that
+     * analysis/nerdss_lattice/make_seed.py writes from that run's outputs.
+     *
+     * Not a restart: a frame does not hold everything the run carried (a
+     * subunit's rotation about its normal, the edge numbering the flips are
+     * drawn by, the coordinates past their 8 printed digits), so the seeded
+     * run is a new trajectory that starts at the frame's iteration from the
+     * frame's configuration. Ignored when restartInputFile is given: a
+     * seeded run's own checkpoint holds its whole state. See
+     * docs/protein_assembly.md, "Starting from a frame".
+     */
+    std::string seedStateFile = "";
 
     // physical constants
     double kCurv = 83.4;  ///< Bending modulus i.e. curvature constant (kc)

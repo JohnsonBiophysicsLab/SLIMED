@@ -24,6 +24,7 @@
 #include "Dynamics.hpp"
 #include "Lattice_kernel.hpp"
 #include "io/Binary_stream.hpp"
+#include "io/Dynamics_seed.hpp"
 
 class ProteinAssembly
 {
@@ -248,6 +249,47 @@ public:
     /// same to the last bit.
     void load_state(slimed::BinaryReader &in);
     /** @} */
+
+    /**
+     * @brief Take the assembled cluster of a seed (io/Dynamics_seed.hpp):
+     * one trajectory frame of an earlier run of the same lattice.
+     *
+     * Requires setup() to have run and the Mesh to hold the seed's control
+     * points and connectivity already. Activates the seed's subunits in its
+     * order at its positions and gives each a frame:
+     *  - the logged normal fixes two of the three angles exactly;
+     *  - the angle about the normal is first the one that turns the
+     *    subunit's reference bond directions onto the directions to its
+     *    assembled neighbours as they stand (closed form, per subunit);
+     *  - and then the one that minimizes the lattice energy over those
+     *    angles alone, all subunits together, at the logged positions and
+     *    normals. The run it came from relaxes the frames far faster than
+     *    the positions move (rotational mobility x stiffness x dt >> 1), so
+     *    its frames sat at that minimum to within the lag of one step.
+     * The foot points are the logged ones where the seed gives them and the
+     * face still has those corners, otherwise the closest surface point. In
+     * the rigid mode the lattice is translated by the mean displacement of
+     * the seed's subunits from where setup() put them.
+     *
+     * Counters are taken from the seed; the preconditioner starts unbuilt
+     * and the random stream fresh. The bond forces are not refreshed here:
+     * the caller evaluates the mesh first.
+     */
+    void load_seed(const slimed::DynamicsSeed &seed);
+    /// What load_seed() found, for the log and the tests.
+    struct SeedFit
+    {
+        int subunits = 0;
+        double energyAfterGuess = 0.0; ///< Lattice energy with the bond-direction angles, pN.nm.
+        double energyAfterFit = 0.0;   ///< ... after the minimization.
+        int iterations = 0;            ///< Line searches of the minimization.
+        double maxTorque = 0.0;        ///< Largest remaining torque about a normal, pN.nm.
+        double maxTurn = 0.0;          ///< Largest angle the minimization turned a subunit by, rad.
+        int loggedFootPoints = 0;      ///< Subunits bound where the seed said.
+        int closestFootPoints = 0;     ///< Subunits bound to the closest point instead.
+        double rigidMismatch = 0.0;    ///< Rigid mode: largest distance of a seed position from the translated lattice, nm.
+    };
+    SeedFit seedFit;
 
 private:
     DynamicMesh &mesh;

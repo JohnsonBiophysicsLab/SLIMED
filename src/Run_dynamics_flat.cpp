@@ -2,6 +2,7 @@
 #include "dynamics/Divergence_guard.hpp"
 #include "dynamics/Protein_assembly.hpp"
 #include "io/Dynamics_checkpoint.hpp"
+#include "io/Dynamics_seed.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -139,7 +140,13 @@ void run_dynamics_flat(std::string param_filename) {
     const bool restarting = !inputParam.restartInputFile.empty();
     const bool checkpointing = inputParam.checkpointKeysGiven && inputParam.checkpointOutputInterval > 0 &&
                                !inputParam.checkpointOutputFile.empty();
-    if (restarting || checkpointing)
+    // A seed (io/Dynamics_seed.hpp): one frame of an earlier run to start
+    // from. A restart has the whole state in its checkpoint and reads none.
+    const bool seeding = !restarting && !inputParam.seedStateFile.empty();
+    // Neither restarted nor seeded: the run starts from the sheet the input
+    // describes and writes its starting outputs as it sets up.
+    const bool freshStart = !restarting && !seeding;
+    if (restarting || checkpointing || seeding)
     {
         // State these carry is not in the checkpoint, and a restart that
         // silently dropped it would be a different run.
@@ -147,8 +154,8 @@ void run_dynamics_flat(std::string param_filename) {
             inputParam.lipidFlowMode == "global")
         {
             throw std::runtime_error(
-                "[run_dynamics_flat] Checkpoint and restart of the dynamics do not cover beadEnabled, "
-                "vertexMoveEnabled or lipidFlowMode = local | global. Remove restartInputFile, "
+                "[run_dynamics_flat] Checkpoint, restart and seeding of the dynamics do not cover beadEnabled, "
+                "vertexMoveEnabled or lipidFlowMode = local | global. Remove restartInputFile, seedStateFile, "
                 "checkpointOutputFile and checkpointOutputInterval, or set checkpointOutputInterval = 0.");
         }
     }
@@ -157,6 +164,20 @@ void run_dynamics_flat(std::string param_filename) {
         // Before anything is set up or written.
         throw std::runtime_error("[run_dynamics_flat] restartInputFile = " + inputParam.restartInputFile +
                                  " does not exist.");
+    }
+    slimed::DynamicsSeed seed;
+    if (seeding)
+    {
+        // Read before anything is set up or written, so that a file that
+        // cannot be used stops the run with nothing touched.
+        seed = slimed::read_dynamics_seed(inputParam.seedStateFile);
+        if (seed.iteration >= inputParam.maxIterations)
+        {
+            throw std::runtime_error("[run_dynamics_flat] seedStateFile = " + inputParam.seedStateFile +
+                                     " is of iteration " + std::to_string(seed.iteration) +
+                                     ", and maxIterations = " + std::to_string(inputParam.maxIterations) +
+                                     " leaves the seeded run no step to take.");
+        }
     }
     StopHandlerGuard stopHandlers;
     if (checkpointing)
@@ -243,14 +264,15 @@ void run_dynamics_flat(std::string param_filename) {
 
     // Output the vertices and faces matrix. A restarted run leaves the
     // files of the run it continues alone, here and below: it has set up
-    // the same starting mesh only to load the checkpoint over it.
-    if (!restarting)
+    // the same starting mesh only to load the checkpoint over it. A seeded
+    // run writes them further down, of the seed it starts from.
+    if (freshStart)
     {
     mesh.write_faces_csv(param_filename + "face.csv");
     mesh.write_vertices_csv(param_filename + "vertex_begin.csv");
     mesh.write_vertices_csv_with_type(param_filename + "vertex_type_begin.csv");
     }
-    if (!restarting && mesh.param.boundaryCondition == BoundaryType::Mixed)
+    if (freshStart && mesh.param.boundaryCondition == BoundaryType::Mixed)
     {
         // The mesh with its boundary types, in the form meshVerticesFile and
         // meshFacesFile read back.
@@ -298,7 +320,7 @@ void run_dynamics_flat(std::string param_filename) {
     // configuration before any step, each carrying the tension the step
     // just taken was driven by.
     const std::string boxLogPath = param_filename + "box.csv";
-    if (mesh.param.elasticBoxEnabled && !restarting)
+    if (mesh.param.elasticBoxEnabled && freshStart)
     {
         std::remove(boxLogPath.c_str());
         model.refresh_box_tension();
@@ -324,7 +346,7 @@ void run_dynamics_flat(std::string param_filename) {
     // rows for the seed before any step.
     const std::string assemblyLogPath = param_filename + "assembly.csv";
     const std::string proteinsPath = param_filename + "proteins.csv";
-    if (mesh.param.proteinAssemblyEnabled && !restarting)
+    if (mesh.param.proteinAssemblyEnabled && freshStart)
     {
         std::remove(assemblyLogPath.c_str());
         std::remove(proteinsPath.c_str());
@@ -336,7 +358,7 @@ void run_dynamics_flat(std::string param_filename) {
     mesh.update_vertices_mat_with_vector(); //Update matMesh
     mesh.apply_mesh_to_surface(); //Update matSurface -- dense or sparse, per surfaceSolver
 
-    if (mesh.param.meshpointOutput && !restarting) {
+    if (mesh.param.meshpointOutput && freshStart) {
         dynamics_create_trajectory_files(mesh, param_filename);
         if (mesh.param.localOutput) {
             // The local quantities of the same frames: per-face energies and
@@ -448,6 +470,47 @@ void run_dynamics_flat(std::string param_filename) {
         lastCheckpointIteration = driverState.nextIteration;
         std::cout << "[run_dynamics_flat] Restarted from " << mesh.param.restartInputFile << " at iteration "
                   << startIteration << " of " << mesh.param.maxIterations << "." << std::endl;
+    } else if (seeding) {
+        // The seed over the sheet just set up, then the starting outputs a
+        // fresh run writes during its set-up, here of the seeded state and
+        // under the seed's iteration.
+        slimed::apply_dynamics_seed(seed, model, checkpointedAssembly);
+        startIteration = static_cast<int>(seed.iteration);
+        record.areaTotal.clear();
+        record.energyVec.clear();
+        record.meanForce.clear();
+        record.add(mesh.param.area, mesh.param.energy, mesh.calculate_mean_force());
+
+        mesh.write_faces_csv(param_filename + "face.csv");
+        mesh.write_vertices_csv(param_filename + "vertex_begin.csv");
+        mesh.write_vertices_csv_with_type(param_filename + "vertex_type_begin.csv");
+        if (mesh.param.boundaryCondition == BoundaryType::Mixed) {
+            export_mesh_to_vertices_faces(mesh, param_filename + "mesh_vertices.csv",
+                                          param_filename + "mesh_faces.csv");
+        }
+        if (mesh.param.elasticBoxEnabled) {
+            std::remove(boxLogPath.c_str());
+            model.append_box_log(boxLogPath, startIteration);
+        }
+        if (mesh.param.proteinAssemblyEnabled) {
+            std::remove(assemblyLogPath.c_str());
+            std::remove(proteinsPath.c_str());
+            assembly.append_log(assemblyLogPath, startIteration);
+            assembly.append_frame(proteinsPath, startIteration);
+        }
+        if (mesh.param.meshpointOutput) {
+            dynamics_create_trajectory_files(mesh, param_filename);
+            if (mesh.param.localOutput) {
+                dynamics_create_local_files(mesh, model, param_filename);
+            }
+            if (mesh.param.edgeFlipEnabled) {
+                dynamics_output_face_frame(mesh, param_filename, startIteration);
+            }
+        }
+        energyForceLog.start();
+        energyForceLog.flush(model);
+        std::cout << "[run_dynamics_flat] Seeded from " << mesh.param.seedStateFile << ": a new trajectory from iteration "
+                  << startIteration << " of " << mesh.param.maxIterations << "." << std::endl;
     } else {
         energyForceLog.start();
         energyForceLog.flush(model);
@@ -478,8 +541,17 @@ void run_dynamics_flat(std::string param_filename) {
     bool stoppedBySignal = false;
     bool diverged = false;
 
-    for (model.iteration = startIteration; model.iteration < mesh.param.maxIterations; model.iteration ++) {
+    // A frame is written in the middle of a pass of this loop: after the
+    // step, before the evaluation, the flip sweep, the proteins' relaxation
+    // and the addition that may be due. A seeded run has just been given
+    // such a frame's state and evaluated it, so it enters the loop in the
+    // pass that wrote the frame, where the frame left off: otherwise a
+    // monomer due at the frame's own iteration would never be added.
+    bool afterSeedFrame = seeding && startIteration > 0;
+    for (model.iteration = startIteration - (afterSeedFrame ? 1 : 0); model.iteration < mesh.param.maxIterations;
+         model.iteration ++) {
 
+        if (!afterSeedFrame) {
         // A pure Monte Carlo run (brownianStepEnabled = false) skips the
         // step: the control net is moved by the sweeps at the bottom of the
         // loop and nothing else.
@@ -574,6 +646,8 @@ void run_dynamics_flat(std::string param_filename) {
         }
 
         mesh.Compute_Energy_And_Force();
+        } // !afterSeedFrame
+        afterSeedFrame = false;
 
         // The flip sweep runs between force evaluations, on a mesh whose
         // energies and forces are current, and at fixed coordinates. It needs

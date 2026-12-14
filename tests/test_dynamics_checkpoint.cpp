@@ -1012,3 +1012,685 @@ TEST(DynamicsRestart, FeaturesTheCheckpointDoesNotCarryAreRefused)
     ASSERT_NO_THROW(run_dynamics_flat("input"));
     EXPECT_EQ(count_lines("EnergyForce.csv"), 1 + 7);
 }
+
+// ---------------------------------------------------------------------------
+// Starting from a frame (Param::seedStateFile, io/Dynamics_seed.hpp)
+// ---------------------------------------------------------------------------
+
+/**
+ * A seed is one trajectory frame of an earlier run, and the run started from
+ * it is a new trajectory. What can go wrong, and the test for each:
+ *
+ * - the seeded state might not be the frame's: a set-up seeded from another
+ *   set-up's state mid-run must have its connectivity, control points, box,
+ *   subunits and foot points, and keep the relaxed area of the flat sheet;
+ * - the frames the seed does not hold are fitted: the fit is a minimum over
+ *   angles that include the true ones, so its lattice energy must not exceed
+ *   the true state's, and the fitted frames must be close to the true ones;
+ * - the driver must write the seeded run's outputs from the seed's iteration
+ *   on, add subunits on the schedule of the run it came from, and checkpoint
+ *   and restart like any other run;
+ * - a file that is not a seed, or the seed of another mesh or lattice, must
+ *   be refused before the run writes anything.
+ */
+
+namespace
+{
+
+std::vector<std::string> split(const std::string &line, char separator)
+{
+    std::vector<std::string> fields;
+    std::string field;
+    std::istringstream in(line);
+    while (std::getline(in, field, separator))
+    {
+        fields.push_back(field);
+    }
+    return fields;
+}
+
+std::vector<std::string> lines_of(const std::string &path)
+{
+    std::vector<std::string> lines;
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line))
+    {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+/// The row of a log whose first column is the iteration.
+std::vector<std::string> row_of(const std::string &path, long long iteration)
+{
+    for (const std::string &line : lines_of(path))
+    {
+        const std::vector<std::string> fields = split(line, ',');
+        if (!fields.empty() && fields[0] == std::to_string(iteration))
+        {
+            return fields;
+        }
+    }
+    return {};
+}
+
+/// What analysis/nerdss_lattice/make_seed.py does: one frame out of the
+/// outputs of a run made with the name "input" and frames every
+/// @p frameInterval iterations.
+slimed::DynamicsSeed seed_from_outputs(const std::string &directory, int iteration, int frameInterval)
+{
+    slimed::DynamicsSeed seed;
+    seed.iteration = iteration;
+    const std::vector<std::string> frames = lines_of(directory + "/meshpointinput.csv");
+    const std::vector<std::string> coordinates = split(frames.at(iteration / frameInterval), ',');
+    for (std::size_t v = 0; v + 2 < coordinates.size(); v += 3)
+    {
+        seed.vertices.push_back({{std::stod(coordinates[v]), std::stod(coordinates[v + 1]), std::stod(coordinates[v + 2])}});
+    }
+    std::string faceFile = directory + "/inputface.csv";
+    for (int n = iteration; n >= 0; n--)
+    {
+        const std::string candidate = directory + "/inputface_" + std::to_string(n) + ".csv";
+        if (file_exists(candidate))
+        {
+            faceFile = candidate;
+            break;
+        }
+    }
+    for (const std::string &line : lines_of(faceFile))
+    {
+        const std::vector<std::string> corners = split(line, ',');
+        seed.faces.push_back({{std::stoi(corners.at(0)), std::stoi(corners.at(1)), std::stoi(corners.at(2))}});
+    }
+    if (file_exists(directory + "/inputbox.csv"))
+    {
+        const std::vector<std::string> box = row_of(directory + "/inputbox.csv", iteration);
+        seed.boxScale = {{std::stod(box.at(2)), std::stod(box.at(3)), std::stod(box.at(4))}};
+    }
+    for (const std::string &line : lines_of(directory + "/inputproteins.csv"))
+    {
+        const std::vector<std::string> f = split(line, ',');
+        if (f.size() < 17 || f[0] != std::to_string(iteration))
+        {
+            continue;
+        }
+        // iteration,monomer,x,y,z,nx,ny,nz,vertex,added_at,face,v0,v1,v2,b0,b1,b2,bound_x,bound_y,bound_z
+        slimed::DynamicsSeedSubunit subunit;
+        subunit.monomer = std::stoi(f[1]);
+        subunit.addedAt = std::stoll(f[9]);
+        subunit.face = std::stoi(f[10]);
+        for (int d = 0; d < 3; d++)
+        {
+            subunit.position[d] = std::stod(f[2 + d]);
+            subunit.normal[d] = std::stod(f[5 + d]);
+            subunit.corner[d] = std::stoi(f[11 + d]);
+            subunit.bary[d] = std::stod(f[14 + d]);
+        }
+        seed.subunits.push_back(subunit);
+    }
+    const std::vector<std::string> log = row_of(directory + "/inputassembly.csv", iteration);
+    seed.attempts = std::stoll(log.at(2));
+    seed.accepted = std::stoll(log.at(3));
+    seed.rejected = std::stoll(log.at(4));
+    return seed;
+}
+
+/// The driver's loop in two halves, so that a set-up can be stopped where
+/// the driver writes a frame: after the step, before the evaluation.
+void begin_run(Built &built)
+{
+    built.mesh->update_vertices_mat_with_vector();
+    built.mesh->apply_mesh_to_surface();
+}
+
+void take_step(Built &built, int iteration)
+{
+    DynamicMesh &mesh = *built.mesh;
+    DynamicModel &model = *built.model;
+    model.iteration = iteration;
+    mesh.apply_mesh_to_surface();
+    model.next_step();
+    mesh.apply_surface_to_mesh();
+    mesh.postprocess_boundary();
+    if (mesh.param.meshForceSubsteps > 1)
+    {
+        model.mesh_force_substeps();
+    }
+    if (mesh.param.elasticBoxEnabled)
+    {
+        model.update_elastic_box();
+    }
+    mesh.update_vertices_vector_with_mat();
+}
+
+void finish_pass(Built &built, int iteration)
+{
+    DynamicMesh &mesh = *built.mesh;
+    mesh.Compute_Energy_And_Force();
+    if (mesh.param.edgeFlipEnabled && mesh.edge_flip_sweep(iteration).accepted > 0)
+    {
+        mesh.Compute_Energy_And_Force_After_Flips();
+    }
+    built.assembly->relax(iteration + 1);
+    if (built.assembly->addition_due(iteration + 1))
+    {
+        built.assembly->attempt_addition(iteration + 1);
+    }
+}
+
+/// Run a set-up to where the driver would write the frame of @p frame.
+void run_to_frame(Built &built, int frame)
+{
+    begin_run(built);
+    for (int iteration = 0; iteration < frame; iteration++)
+    {
+        take_step(built, iteration);
+        if (iteration + 1 < frame)
+        {
+            finish_pass(built, iteration);
+        }
+    }
+}
+
+/// The frame a set-up is at, with everything the outputs would hold of it,
+/// at full precision.
+slimed::DynamicsSeed seed_of(const Built &built, long long iteration)
+{
+    const DynamicMesh &mesh = *built.mesh;
+    const ProteinAssembly &assembly = *built.assembly;
+    slimed::DynamicsSeed seed;
+    seed.iteration = iteration;
+    seed.boxScale = mesh.boxScale;
+    for (const Vertex &vertex : mesh.vertices)
+    {
+        seed.vertices.push_back({{vertex.coord(0, 0), vertex.coord(1, 0), vertex.coord(2, 0)}});
+    }
+    for (const Face &face : mesh.faces)
+    {
+        seed.faces.push_back({{face.adjacentVertices[0], face.adjacentVertices[1], face.adjacentVertices[2]}});
+    }
+    for (std::size_t k = 0; k < assembly.addOrder.size(); k++)
+    {
+        const int i = assembly.addOrder[k];
+        slimed::DynamicsSeedSubunit subunit;
+        subunit.monomer = i;
+        subunit.addedAt = assembly.addIteration[k];
+        const Matrix normal = assembly.normal(i);
+        for (int d = 0; d < 3; d++)
+        {
+            subunit.position[d] = assembly.position(i)(d, 0);
+            subunit.normal[d] = normal(d, 0);
+        }
+        if (mesh.scaffolding_binds_surface())
+        {
+            const ScaffoldSurfaceBinding &binding = mesh.scaffoldingSurfaceBindings[i];
+            subunit.face = binding.face;
+            for (int d = 0; d < 3; d++)
+            {
+                subunit.corner[d] = binding.corner[d];
+                subunit.bary[d] = binding.bary[d];
+            }
+        }
+        seed.subunits.push_back(subunit);
+    }
+    seed.attempts = assembly.attempts;
+    seed.accepted = assembly.accepted;
+    seed.rejected = assembly.rejected;
+    return seed;
+}
+
+/// The angle of the rotation that takes one frame to the other.
+double angle_between(const Matrix &a, const Matrix &b)
+{
+    double trace = 0.0;
+    for (int r = 0; r < 3; r++)
+    {
+        for (int c = 0; c < 3; c++)
+        {
+            trace += a(r, c) * b(r, c);
+        }
+    }
+    return std::acos(std::max(-1.0, std::min(1.0, 0.5 * (trace - 1.0))));
+}
+
+/// A set-up run to a frame, a second one seeded from it, and what must agree.
+void expect_seeded_state_is_the_frame(const Lines &lines, int frame, bool expectFlips)
+{
+    Built source(lines);
+    run_to_frame(source, frame);
+    ASSERT_GE(source.assembly->active_count(), 6);
+    const slimed::DynamicsSeed seed = seed_of(source, frame);
+    // What the driver's next evaluation, and its logs, would say of it.
+    source.mesh->Compute_Energy_And_Force();
+    const double trueLatticeEnergy = source.assembly->lattice_energy();
+
+    Built seeded(lines);
+    const double flatArea0 = seeded.mesh->param.area0;
+    const double boxMobility = seeded.model->boxMobility;
+    bool flipped = false;
+    for (std::size_t f = 0; f < seeded.mesh->faces.size(); f++)
+    {
+        flipped = flipped || seeded.mesh->faces[f].adjacentVertices != source.mesh->faces[f].adjacentVertices;
+    }
+    EXPECT_EQ(flipped, expectFlips);
+    ASSERT_NO_THROW(slimed::apply_dynamics_seed(seed, *seeded.model, seeded.assembly.get()));
+
+    // The membrane.
+    for (std::size_t f = 0; f < seeded.mesh->faces.size(); f++)
+    {
+        ASSERT_EQ(seeded.mesh->faces[f].adjacentVertices, source.mesh->faces[f].adjacentVertices) << "face " << f;
+    }
+    for (std::size_t v = 0; v < seeded.mesh->vertices.size(); v++)
+    {
+        for (int d = 0; d < 3; d++)
+        {
+            ASSERT_NEAR(seeded.mesh->vertices[v].coord(d, 0), source.mesh->vertices[v].coord(d, 0), 1.0e-9)
+                << "vertex " << v;
+            ASSERT_NEAR(seeded.mesh->vertices[v].mirrorOffset[d], source.mesh->vertices[v].mirrorOffset[d], 1.0e-9)
+                << "vertex " << v;
+            // The reference stretches with the box and with nothing else.
+            ASSERT_NEAR(seeded.mesh->vertices[v].coordRef(d, 0), source.mesh->vertices[v].coordRef(d, 0), 1.0e-9)
+                << "vertex " << v;
+        }
+    }
+    for (int axis = 0; axis < 3; axis++)
+    {
+        EXPECT_EQ(seeded.mesh->boxScale[axis], source.mesh->boxScale[axis]);
+        EXPECT_NEAR(seeded.mesh->boxLength[axis], source.mesh->boxLength[axis], 1.0e-9);
+    }
+    // What the set-up fixed is the flat sheet's, not the seeded one's.
+    EXPECT_EQ(seeded.mesh->param.area0, flatArea0);
+    EXPECT_EQ(seeded.mesh->param.area0, source.mesh->param.area0);
+    EXPECT_EQ(seeded.model->boxMobility, boxMobility);
+    EXPECT_NE(seeded.mesh->param.area, seeded.mesh->param.area0);
+    EXPECT_NEAR(seeded.mesh->param.area, source.mesh->param.area, 1.0e-9 * source.mesh->param.area);
+
+    // The cluster.
+    EXPECT_EQ(seeded.assembly->addOrder, source.assembly->addOrder);
+    EXPECT_EQ(seeded.assembly->addIteration, source.assembly->addIteration);
+    EXPECT_EQ(seeded.assembly->attempts, source.assembly->attempts);
+    EXPECT_EQ(seeded.mesh->scaffoldingPointActive, source.mesh->scaffoldingPointActive);
+    double largestAngle = 0.0;
+    for (const int i : source.assembly->addOrder)
+    {
+        for (int d = 0; d < 3; d++)
+        {
+            ASSERT_EQ(seeded.assembly->position(i)(d, 0), source.assembly->position(i)(d, 0)) << "monomer " << i;
+            ASSERT_NEAR(seeded.assembly->normal(i)(d, 0), source.assembly->normal(i)(d, 0), 1.0e-10) << "monomer " << i;
+        }
+        largestAngle = std::max(largestAngle, angle_between(seeded.mesh->gagSubunits[i].rotation,
+                                                            source.mesh->gagSubunits[i].rotation));
+        if (source.mesh->scaffolding_binds_surface())
+        {
+            const ScaffoldSurfaceBinding &a = source.mesh->scaffoldingSurfaceBindings[i];
+            const ScaffoldSurfaceBinding &b = seeded.mesh->scaffoldingSurfaceBindings[i];
+            ASSERT_EQ(a.face, b.face) << "monomer " << i;
+            double pa[3];
+            double pb[3];
+            source.mesh->surface_binding_position(a, pa);
+            seeded.mesh->surface_binding_position(b, pb);
+            for (int d = 0; d < 3; d++)
+            {
+                ASSERT_NEAR(pa[d], pb[d], 1.0e-9) << "monomer " << i;
+            }
+        }
+    }
+    EXPECT_EQ(seeded.assembly->seedFit.loggedFootPoints, source.assembly->active_count());
+    EXPECT_EQ(seeded.assembly->seedFit.closestFootPoints, 0);
+    // The fit minimizes over the angles about the normals, and the true
+    // frames are one choice of them.
+    const ProteinAssembly::SeedFit &fit = seeded.assembly->seedFit;
+    EXPECT_LE(fit.energyAfterFit, fit.energyAfterGuess * (1.0 + 1.0e-12) + 1.0e-12);
+    EXPECT_LE(fit.energyAfterFit, trueLatticeEnergy * (1.0 + 1.0e-9) + 1.0e-9);
+    EXPECT_NEAR(seeded.assembly->lattice_energy(), fit.energyAfterFit, 1.0e-9 * (1.0 + fit.energyAfterFit));
+    // The run's own frames lag the minimum by what one step relaxes.
+    EXPECT_LT(largestAngle, 0.05);
+    EXPECT_NEAR(seeded.mesh->param.energy.energyHarmonicBond, source.mesh->param.energy.energyHarmonicBond,
+                1.0e-9 * (1.0 + source.mesh->param.energy.energyHarmonicBond));
+    EXPECT_NEAR(seeded.mesh->param.energy.energyCurvature, source.mesh->param.energy.energyCurvature,
+                1.0e-9 * (1.0 + source.mesh->param.energy.energyCurvature));
+
+    // And it runs on, from where the frame was written: the rest of that
+    // pass, then whole ones.
+    finish_pass(seeded, frame - 1);
+    for (int iteration = frame; iteration < frame + 6; iteration++)
+    {
+        take_step(seeded, iteration);
+        finish_pass(seeded, iteration);
+    }
+    EXPECT_GT(seeded.assembly->active_count(), source.assembly->active_count());
+    EXPECT_TRUE(std::isfinite(seeded.mesh->param.energy.energyTotal));
+}
+
+} // namespace
+
+TEST(DynamicsSeed, TheSeedFileReturnsWhatItWasGiven)
+{
+    slimed::DynamicsSeed seed;
+    seed.iteration = 1740087;
+    seed.boxScale = {{0.957604107285, 0.957604107285, 1.0}};
+    seed.vertices = {{{0.1, -2.5e-7, 3.0}}, {{1.0 / 3.0, 2.0, -1.0e3}}, {{0.0, 0.0, 0.0}}};
+    seed.faces = {{{0, 1, 2}}, {{2, 1, 0}}};
+    slimed::DynamicsSeedSubunit subunit;
+    subunit.monomer = 626;
+    subunit.addedAt = 1233;
+    subunit.position[0] = 0.3827840079;
+    subunit.normal[2] = 0.9972621607;
+    subunit.face = 1;
+    subunit.corner[0] = 2;
+    subunit.corner[1] = 1;
+    subunit.corner[2] = 0;
+    subunit.bary[1] = 1.0 / 7.0;
+    seed.subunits = {subunit, slimed::DynamicsSeedSubunit()};
+    seed.attempts = 5;
+    seed.accepted = 4;
+    seed.rejected = 1;
+
+    TempDirectory scratch;
+    const std::string path = scratch.path() + "/seed.dat";
+    ASSERT_TRUE(slimed::write_dynamics_seed(path, seed));
+    slimed::DynamicsSeed back;
+    ASSERT_NO_THROW(back = slimed::read_dynamics_seed(path));
+    EXPECT_EQ(back.iteration, seed.iteration);
+    EXPECT_EQ(back.boxScale, seed.boxScale);
+    EXPECT_EQ(back.vertices, seed.vertices);
+    EXPECT_EQ(back.faces, seed.faces);
+    ASSERT_EQ(back.subunits.size(), 2u);
+    EXPECT_EQ(back.subunits[0].monomer, 626);
+    EXPECT_EQ(back.subunits[0].addedAt, 1233);
+    EXPECT_EQ(back.subunits[0].position[0], subunit.position[0]);
+    EXPECT_EQ(back.subunits[0].normal[2], subunit.normal[2]);
+    EXPECT_EQ(back.subunits[0].face, 1);
+    EXPECT_EQ(back.subunits[0].corner[0], 2);
+    EXPECT_EQ(back.subunits[0].bary[1], subunit.bary[1]);
+    EXPECT_EQ(back.subunits[1].face, -1);
+    EXPECT_EQ(back.attempts, 5);
+    EXPECT_EQ(back.accepted, 4);
+    EXPECT_EQ(back.rejected, 1);
+
+    // Comment and blank lines are skipped wherever they stand.
+    const std::string bytes = read_bytes(path);
+    const std::size_t afterFirstLine = bytes.find('\n') + 1;
+    write_bytes(path, bytes.substr(0, afterFirstLine) + "# a note\n\n" + bytes.substr(afterFirstLine));
+    ASSERT_NO_THROW(back = slimed::read_dynamics_seed(path));
+    EXPECT_EQ(back.vertices, seed.vertices);
+
+    EXPECT_FALSE(slimed::write_dynamics_seed(scratch.path() + "/no/such/folder/seed.dat", seed));
+}
+
+TEST(DynamicsSeed, AFileThatIsNotASeedIsRefused)
+{
+    slimed::DynamicsSeed seed;
+    seed.vertices = {{{0.0, 0.0, 0.0}}, {{1.0, 0.0, 0.0}}, {{0.0, 1.0, 0.0}}};
+    seed.faces = {{{0, 1, 2}}};
+    TempDirectory scratch;
+    const std::string path = scratch.path() + "/seed.dat";
+    ASSERT_TRUE(slimed::write_dynamics_seed(path, seed));
+    const std::string bytes = read_bytes(path);
+
+    EXPECT_THROW(slimed::read_dynamics_seed(scratch.path() + "/absent.dat"), std::runtime_error);
+    write_bytes(path, "SLIMED_DYNAMICS_SEED_V0\n" + bytes.substr(bytes.find('\n') + 1));
+    EXPECT_THROW(slimed::read_dynamics_seed(path), std::runtime_error);
+    // Cut short: in the vertices, and before the closing word.
+    write_bytes(path, bytes.substr(0, bytes.find("faces") - 4));
+    EXPECT_THROW(slimed::read_dynamics_seed(path), std::runtime_error);
+    write_bytes(path, bytes.substr(0, bytes.rfind("end")));
+    EXPECT_THROW(slimed::read_dynamics_seed(path), std::runtime_error);
+    // A word where a number belongs.
+    std::string wrong = bytes;
+    wrong.replace(wrong.find("box ") + 4, 1, "x");
+    write_bytes(path, wrong);
+    EXPECT_THROW(slimed::read_dynamics_seed(path), std::runtime_error);
+    write_bytes(path, bytes);
+    EXPECT_NO_THROW(slimed::read_dynamics_seed(path));
+}
+
+TEST(DynamicsSeed, APeriodicFluidStateSeededFromItselfIsThatState)
+{
+    const OneThread one;
+    expect_seeded_state_is_the_frame(with(periodic_fluid_run(current_directory()), {"maxIterations = 100"}), 30, true);
+}
+
+TEST(DynamicsSeed, AClampedStateSeededFromItselfIsThatState)
+{
+    const OneThread one;
+    expect_seeded_state_is_the_frame(with(clamped_run(current_directory()), {"maxIterations = 100"}), 30, false);
+}
+
+TEST(DynamicsSeed, ARigidLatticeIsSeededByItsTranslation)
+{
+    const OneThread one;
+    const Lines lines = with(clamped_run(current_directory()), {"proteinAssemblyMode = rigid", "maxIterations = 100"});
+    Built source(lines);
+    run_to_frame(source, 20);
+    ASSERT_GE(source.assembly->active_count(), 4);
+    const slimed::DynamicsSeed seed = seed_of(source, 20);
+    Built seeded(lines);
+    ASSERT_NO_THROW(slimed::apply_dynamics_seed(seed, *seeded.model, seeded.assembly.get()));
+    EXPECT_EQ(seeded.assembly->addOrder, source.assembly->addOrder);
+    EXPECT_GT(source.assembly->rigidTranslation.calculate_norm(), 0.0);
+    for (int d = 0; d < 3; d++)
+    {
+        EXPECT_NEAR(seeded.assembly->rigidTranslation(d, 0), source.assembly->rigidTranslation(d, 0), 1.0e-9);
+    }
+    // Every point of the lattice moved with it, assembled or not.
+    for (int i = 0; i < source.assembly->monomer_count(); i++)
+    {
+        for (int d = 0; d < 3; d++)
+        {
+            ASSERT_NEAR(seeded.assembly->position(i)(d, 0), source.assembly->position(i)(d, 0), 1.0e-9) << "monomer " << i;
+        }
+    }
+    EXPECT_LT(seeded.assembly->seedFit.rigidMismatch, 1.0e-9);
+}
+
+TEST(DynamicsSeed, ASeedOfAnotherMeshOrLatticeIsRefused)
+{
+    const OneThread one;
+    const Lines lines = with(periodic_fluid_run(current_directory()), {"maxIterations = 100"});
+    Built source(lines);
+    run_to_frame(source, 14);
+    const slimed::DynamicsSeed seed = seed_of(source, 14);
+    ASSERT_GE(seed.subunits.size(), 3u);
+    {
+        Built seeded(lines);
+        slimed::DynamicsSeed other = seed;
+        other.vertices.pop_back();
+        EXPECT_THROW(slimed::apply_dynamics_seed(other, *seeded.model, seeded.assembly.get()), std::runtime_error);
+        other = seed;
+        other.faces[0] = {{0, 0, 1}};
+        EXPECT_THROW(slimed::apply_dynamics_seed(other, *seeded.model, seeded.assembly.get()), std::runtime_error);
+        other = seed;
+        other.subunits.clear();
+        EXPECT_THROW(slimed::apply_dynamics_seed(other, *seeded.model, seeded.assembly.get()), std::runtime_error);
+        EXPECT_THROW(slimed::apply_dynamics_seed(seed, *seeded.model, nullptr), std::runtime_error);
+        // Refused with the mesh as it was: the seed itself still goes on.
+        EXPECT_NO_THROW(slimed::apply_dynamics_seed(seed, *seeded.model, seeded.assembly.get()));
+    }
+    {
+        // A box strained along an axis that does not wrap.
+        Built clamped(with(clamped_run(current_directory()), {"maxIterations = 100"}));
+        run_to_frame(clamped, 14);
+        slimed::DynamicsSeed strained = seed_of(clamped, 14);
+        strained.boxScale[0] = 0.97;
+        Built seeded(with(clamped_run(current_directory()), {"maxIterations = 100"}));
+        EXPECT_THROW(slimed::apply_dynamics_seed(strained, *seeded.model, seeded.assembly.get()), std::runtime_error);
+    }
+    {
+        // Subunits that are not a cluster grown on this lattice.
+        Built seeded(lines);
+        slimed::DynamicsSeed other = seed;
+        other.subunits[1].monomer = other.subunits[0].monomer;
+        EXPECT_THROW(seeded.assembly->load_seed(other), std::runtime_error);
+        other = seed;
+        other.subunits[2].monomer = seeded.assembly->monomer_count();
+        EXPECT_THROW(seeded.assembly->load_seed(other), std::runtime_error);
+        other = seed;
+        // The cluster's first two monomers the other way round still grow
+        // from one another; a monomer far from all the others does not.
+        int far = -1;
+        for (int i = 0; i < seeded.assembly->monomer_count() && far < 0; i++)
+        {
+            bool touches = false;
+            for (const slimed::DynamicsSeedSubunit &subunit : seed.subunits)
+            {
+                touches = touches || subunit.monomer == i;
+                for (const int j : seeded.assembly->bonds[i])
+                {
+                    touches = touches || j == subunit.monomer;
+                }
+            }
+            if (!touches)
+            {
+                far = i;
+            }
+        }
+        ASSERT_GE(far, 0);
+        other.subunits.back().monomer = far;
+        EXPECT_THROW(seeded.assembly->load_seed(other), std::runtime_error);
+    }
+}
+
+TEST(DynamicsSeed, ARunSeededFromAFrameOfAnotherStartsThereAndGrowsAsItDid)
+{
+    const OneThread one;
+    const Lines run = periodic_fluid_run(current_directory());
+    TempDirectory whole;
+    ASSERT_NO_THROW(run_whole(whole.path(), run, 42));
+    dynamics_flush_output_files();
+
+    // The frame of iteration 21 (frames every 7), out of the run's files.
+    slimed::DynamicsSeed seed;
+    ASSERT_NO_THROW(seed = seed_from_outputs(whole.path(), 21, 7));
+    ASSERT_GE(seed.subunits.size(), 6u);
+    EXPECT_NE(seed.boxScale[0], 1.0);
+    TempDirectory seededRun;
+    ASSERT_TRUE(slimed::write_dynamics_seed(seededRun.path() + "/seed.dat", seed));
+    {
+        WorkingDirectory in(seededRun.path());
+        write_params(with(run, {"seedStateFile = seed.dat", "maxIterations = 42"}));
+        ASSERT_NO_THROW(run_dynamics_flat("input"));
+        dynamics_flush_output_files();
+    }
+
+    // Its logs start at the seed's iteration, with the frame's state...
+    const std::vector<std::string> first = split(lines_of(seededRun.path() + "/inputassembly.csv").at(1), ',');
+    const std::vector<std::string> then = row_of(whole.path() + "/inputassembly.csv", 21);
+    ASSERT_FALSE(then.empty());
+    EXPECT_EQ(first.at(0), "21");
+    EXPECT_EQ(first.at(1), then.at(1)); // active
+    EXPECT_EQ(first.at(2), then.at(2)); // attempts
+    // E_bond, from positions written with 8 and 10 digits; E_lattice, from
+    // fitted frames: not above the run's own, and close to it.
+    EXPECT_NEAR(std::stod(first.at(5)), std::stod(then.at(5)), 1.0e-4 * (1.0 + std::stod(then.at(5))));
+    EXPECT_LE(std::stod(first.at(6)), std::stod(then.at(6)) * (1.0 + 1.0e-6) + 1.0e-9);
+    EXPECT_NEAR(std::stod(first.at(6)), std::stod(then.at(6)), 0.02 * (1.0 + std::stod(then.at(6))));
+    const std::vector<std::string> firstBox = split(lines_of(seededRun.path() + "/inputbox.csv").at(1), ',');
+    const std::vector<std::string> thenBox = row_of(whole.path() + "/inputbox.csv", 21);
+    EXPECT_EQ(firstBox.at(0), "21");
+    EXPECT_EQ(firstBox.at(2), thenBox.at(2)); // scaleX, digit for digit
+    EXPECT_EQ(firstBox.at(8), thenBox.at(8)); // frame area
+    // ... the control points of that frame, to the digits it was written with...
+    const std::vector<std::string> firstFrame = split(lines_of(seededRun.path() + "/meshpointinput.csv").at(0), ',');
+    const std::vector<std::string> thenFrame = split(lines_of(whole.path() + "/meshpointinput.csv").at(3), ',');
+    ASSERT_EQ(firstFrame.size(), thenFrame.size());
+    for (std::size_t k = 0; k < firstFrame.size(); k++)
+    {
+        ASSERT_NEAR(std::stod(firstFrame[k]), std::stod(thenFrame[k]), 1.0e-6 * (1.0 + std::fabs(std::stod(thenFrame[k]))))
+            << "coordinate " << k;
+    }
+    // ... and its connectivity.
+    ASSERT_TRUE(file_exists(seededRun.path() + "/inputface_21.csv"));
+    std::vector<std::array<int, 3>> written;
+    for (const std::string &line : lines_of(seededRun.path() + "/inputface_21.csv"))
+    {
+        const std::vector<std::string> corners = split(line, ',');
+        written.push_back({{std::stoi(corners.at(0)), std::stoi(corners.at(1)), std::stoi(corners.at(2))}});
+    }
+    EXPECT_EQ(written, seed.faces);
+    EXPECT_EQ(read_bytes(seededRun.path() + "/inputface.csv"), read_bytes(seededRun.path() + "/inputface_21.csv"));
+
+    // Frames at 21, 28, 35 and 42, a row of EnergyForce.csv for the seed and
+    // one per step, and the subunits the other run had at each frame: the
+    // schedule and the choice of the next monomer do not depend on the noise.
+    EXPECT_EQ(count_lines(seededRun.path() + "/meshpointinput.csv"), 4);
+    EXPECT_EQ(count_lines(seededRun.path() + "/inputbox.csv"), 1 + 4);
+    EXPECT_EQ(count_lines(seededRun.path() + "/EnergyForce.csv"), 1 + 1 + 21);
+    for (const int iteration : {28, 35, 42})
+    {
+        const std::vector<std::string> a = row_of(whole.path() + "/inputassembly.csv", iteration);
+        const std::vector<std::string> b = row_of(seededRun.path() + "/inputassembly.csv", iteration);
+        ASSERT_FALSE(a.empty());
+        ASSERT_FALSE(b.empty()) << "no row at " << iteration;
+        EXPECT_EQ(a.at(1), b.at(1)) << "active at " << iteration;
+        EXPECT_EQ(a.at(14), b.at(14)) << "last monomer added at " << iteration;
+        EXPECT_TRUE(std::isfinite(std::stod(b.at(5))));
+    }
+    EXPECT_FALSE(file_exists(seededRun.path() + "/run.ckpt"));
+}
+
+TEST(DynamicsSeed, ASeededRunCheckpointsAndRestartsLikeAnyOther)
+{
+    const OneThread one;
+    const Lines run = periodic_fluid_run(current_directory());
+    TempDirectory source;
+    ASSERT_NO_THROW(run_whole(source.path(), run, 21));
+    dynamics_flush_output_files();
+    slimed::DynamicsSeed seed;
+    ASSERT_NO_THROW(seed = seed_from_outputs(source.path(), 14, 7));
+
+    const Lines seededLines = with(run, {"seedStateFile = seed.dat"});
+    TempDirectory whole;
+    TempDirectory pieces;
+    ASSERT_TRUE(slimed::write_dynamics_seed(whole.path() + "/seed.dat", seed));
+    ASSERT_TRUE(slimed::write_dynamics_seed(pieces.path() + "/seed.dat", seed));
+    ASSERT_NO_THROW(run_whole(whole.path(), seededLines, 50));
+    // The restarts read the checkpoint and not the seed, which the input
+    // still names: stops right after the seed (15), on a frame (28), between.
+    ASSERT_NO_THROW(run_in_pieces(pieces.path(), seededLines, {15, 28, 37, 50}));
+    expect_same_outputs(whole.path(), pieces.path());
+    EXPECT_EQ(count_lines(whole.path() + "/EnergyForce.csv"), 1 + 1 + 36);
+}
+
+TEST(DynamicsSeed, ASeedThatCannotBeUsedStopsTheRunBeforeItWritesAnything)
+{
+    const OneThread one;
+    const Lines run = periodic_fluid_run(current_directory());
+    TempDirectory source;
+    ASSERT_NO_THROW(run_whole(source.path(), run, 14));
+    dynamics_flush_output_files();
+    slimed::DynamicsSeed seed;
+    ASSERT_NO_THROW(seed = seed_from_outputs(source.path(), 14, 7));
+
+    TempDirectory scratch;
+    WorkingDirectory in(scratch.path());
+    // No such file.
+    write_params(with(run, {"seedStateFile = seed.dat", "maxIterations = 30"}));
+    EXPECT_THROW(run_dynamics_flat("input"), std::runtime_error);
+    // Not a seed.
+    write_bytes("seed.dat", "x,y,z\n0,0,0\n");
+    EXPECT_THROW(run_dynamics_flat("input"), std::runtime_error);
+    // A seed at or past the run's last iteration.
+    ASSERT_TRUE(slimed::write_dynamics_seed("seed.dat", seed));
+    write_params(with(run, {"seedStateFile = seed.dat", "maxIterations = 14"}));
+    EXPECT_THROW(run_dynamics_flat("input"), std::runtime_error);
+    // With a feature the seed does not carry.
+    write_params(with(run, {"seedStateFile = seed.dat", "maxIterations = 30", "vertexMoveEnabled = true"}));
+    EXPECT_THROW(run_dynamics_flat("input"), std::runtime_error);
+    EXPECT_EQ(files_in("."), (std::vector<std::string>{"input.params", "seed.dat"}));
+
+    // The seed of another mesh is found out after the set-up, and before
+    // any output of the seeded run.
+    slimed::DynamicsSeed other = seed;
+    other.vertices.pop_back();
+    ASSERT_TRUE(slimed::write_dynamics_seed("seed.dat", other));
+    write_params(with(run, {"seedStateFile = seed.dat", "maxIterations = 30"}));
+    EXPECT_THROW(run_dynamics_flat("input"), std::runtime_error);
+    for (const std::string &name : files_in("."))
+    {
+        EXPECT_TRUE(name == "input.params" || name == "seed.dat" || name == "inputEdgeFlips.csv" ||
+                    name.find("external") != std::string::npos)
+            << name;
+    }
+}

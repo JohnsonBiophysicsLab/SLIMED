@@ -22,5 +22,6 @@
 #include "dynamics/Protein_assembly.hpp"
 #include "io/Binary_stream.hpp"
 #include "io/Dynamics_checkpoint.hpp"
+#include "io/Dynamics_seed.hpp"
 #include "io/io.hpp"
 #include "model/Record.hpp"

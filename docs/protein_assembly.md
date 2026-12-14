@@ -1752,6 +1752,90 @@ past its checkpoint, and after a stop request in mid-run; the same on the clampe
 interval checkpoints do not change the run; a run without the keys writes no checkpoint and
 leaves the signal alone; the features above are refused.
 
+## 16. Starting from a frame of an earlier run (2026-12-10)
+
+`run044_p400_flip_Kth10000` ended before the driver could checkpoint. What it left are its
+frames, and a run can now be started from one of them:
+
+```
+seedStateFile = seed.dat               # alias seedFrom
+```
+
+`analysis/nerdss_lattice/make_seed.py <run folder> <new run folder>` writes `seed.dat` and
+the new folder's `input.params` (the old input with the key added; `--checkpoint-steps N` adds
+the checkpoint keys, `--set KEY=VALUE` replaces or adds a key). It takes the last frame that
+is whole in every output (or `--iteration N`): the control points from `meshpointinput.csv`,
+the connectivity from the last `inputface_<n>.csv` at or before it, the box strain from
+`inputbox.csv`, and from `inputproteins.csv` each assembled subunit's position, normal,
+`added_at` and foot point. The numbers are copied as text. `cluster.sh seed <name> <new name>
+[options]` does this on the cluster, where the run's files are.
+
+**This is a new trajectory from the frame's configuration, not a continuation.** A frame does
+not hold what a checkpoint holds:
+
+| not in a frame | what the seeded run does |
+|---|---|
+| a subunit's rotation about its normal (only the normal is logged) | fitted, see below |
+| the edge numbering and the order of the neighbour lists | rebuilt from the faces: the flip sweep draws other edges, the surface solver sums in another order |
+| the coordinates past their printed digits (8 for control points, 10 for subunits) | taken as printed; periodic images are placed from their sources and the strained offsets |
+| forces, virials, the box tension of the last step, the preconditioner | evaluated again; the factor is built at the first lattice step |
+| the random streams | the noise is keyed on `randomSeed`, iteration and vertex, so it is what the old run would have drawn; the trajectory still differs from the first step, by the rows above |
+
+What is kept is what the set-up fixes from the input, exactly as a restart keeps it: the
+relaxed area and volume (`area0` is the flat sheet's, 166 277 nm² for run 44, not the budded
+sheet's), the box mobility, the reference coordinates (strained with the box), the divergence
+bounds, the lattice's reference placement. That is why the seed goes over a normal set-up
+(`slimed::apply_dynamics_seed`, `src/io/Dynamics_seed.cpp`) instead of being read as a mesh
+file: `meshVerticesFile` would take all of these from the budded sheet.
+
+**The frames of the subunits.** The logged normal fixes two of a subunit's three angles. The
+third is first set per subunit, in closed form, to the turn about the normal that brings its
+reference bond directions closest to the directions of its assembled neighbours as they
+stand; then the lattice energy is minimized over those angles alone, all subunits together
+(conjugate gradients on the kernel's torque about each normal), with positions and normals
+held. The run the frame came from relaxes rotations much faster than positions move
+(rotational mobility × stiffness × dt = 0.01 × 10⁴ × 0.06 = 6 per bond and step, implicit), so
+its frames sat at that minimum to within one step's lag. For the frame used here the check is
+the run's own log: `E_lattice` 73.97403 pN nm logged at iteration 1 740 087, 75.79 from the
+bond directions alone, 73.97404 after the minimization (largest turn 0.0016 rad), and `E_bond`
+179.771083 against the logged 179.771081, largest bond stretch 1.134865 against 1.134865 nm.
+
+**Where the seeded run starts.** A frame is written in the middle of a pass of the driver's
+loop: after the step, before the force evaluation, the flip sweep, the proteins' relaxation
+and the addition that may be due. The seeded run evaluates the frame's state, writes its
+starting outputs under the frame's iteration N (`inputface.csv`, the first rows of
+`inputassembly.csv`, `inputbox.csv`, `inputproteins.csv`, `meshpointinput.csv`,
+`inputface_N.csv`, `EnergyForce.csv`), and enters the loop in the pass that wrote the frame,
+after its outputs: flips of iteration N − 1, relaxation and addition of N. Without that a
+monomer due at the frame's own iteration would never be added. Iterations, and so the
+addition schedule, the frame labels and the times of the logs, count on from N; the old run's
+rows are not copied. `EnergyForce.csv` has no iteration column: its first row is N.
+
+**With the checkpoint.** A seeded run checkpoints and restarts like any other; a restart
+reads the checkpoint and ignores `seedStateFile`, which stays in the input. Refused with the
+same features as the checkpoint (`beadEnabled`, `vertexMoveEnabled`, `lipidFlowMode = local |
+global`); a seed of another mesh (vertex or face count), a connectivity that is not a
+manifold, a box strained along an axis that does not wrap, and subunits that are not a
+cluster grown on this lattice are refused, the unreadable ones before anything is written.
+
+**Checks.** Locally (M5, 4 threads), a run seeded from the copy of run 44's frame at
+iteration 1 740 087 (1412 subunits) and taken 6700 steps: it adds the monomers the old run
+added in the 0.4 ms it ran past that frame, in the same order at the same iterations (1853,
+1177, 452, 1611, 70, known from the old `run.log`), within 0.05 to 0.15 nm of where the old
+run put them, and at the next frame (1 746 754) has 1417 subunits, `E_bond` 181.6 and
+`E_lattice` 59.0 pN nm against 182.8 and 64.0 in the old run's last log row.
+
+**Tests** (`tests/test_dynamics_checkpoint.cpp`, 9, suite `DynamicsSeed`): the seed file
+returns what it was given and files that are not seeds are refused; a set-up run to a frame
+and a second set-up seeded from its state agree in connectivity, control points, image
+offsets, reference coordinates, box, subunits, normals and foot points, keep the flat sheet's
+`area0` and box mobility, and the fitted frames have a lattice energy not above the true
+state's and lie within 0.05 rad of it (periodic fluid and clamped; the rigid mode by its
+translation); a driver run seeded from the files of another starts at that frame's iteration
+with its state, writes its own outputs from there and has the other run's subunits at every
+later frame; a seeded run in four pieces writes the outputs of the seeded run in one piece;
+seeds that cannot be used stop the run before it writes anything.
+
 ## 6f. The 1 s runs (finished 2026-11-07 and 2026-11-08)
 
 Both ran to 1 s on Rockfish with the corrected coupling and the settings of section 6e (300 nm,

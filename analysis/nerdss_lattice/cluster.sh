@@ -22,6 +22,12 @@
 #                                    ends after the first job
 #                                    To start such a run over instead of continuing it:
 #                                    cluster.sh submit <name> --export=ALL,FRESH=1
+#   cluster.sh seed <name> <new name> [make_seed.py options]
+#                                    make runs/<new name> on the cluster from the last whole frame of
+#                                    runs/<name> (a run that ended without a checkpoint): seed.dat and
+#                                    the old input with seedStateFile added (make_seed.py, run there);
+#                                    e.g. --checkpoint-steps 30000. Then submit or chain <new name>:
+#                                    a new trajectory from that frame, not a continuation
 #   cluster.sh status                squeue + where every run is
 #   cluster.sh pull <local dir>      bring back the small files of every run
 #   cluster.sh frames <name> <local dir> [<local lattice dir>]
@@ -80,6 +86,12 @@ chain)
   name=${2:?name}; jobs=${3:?number of jobs}; shift 3
   [[ $jobs == <1-> ]] || { echo "chain: <jobs> must be a positive integer"; exit 1; }
   $SSH "cd $R/runs && grep -Eq '^(checkpointOutputFile|checkpointFile)[ =]' $name/input.params || echo 'NOTE: $name/input.params names no checkpoint (push it with --checkpoint-steps): the chain will end after one job'; sbatch --job-name=nl_$name --export=ALL,CHAIN=$((jobs - 1)) $* job.sh $name"
+  ;;
+seed)
+  name=${2:?name}; new=${3:?new name}; shift 3
+  $SCP $HERE/make_seed.py rockfish:$R/make_seed.py
+  $SCP $HERE/job.sh rockfish:$R/runs/job.sh
+  $SSH "cd $R/runs && [ -d $name ] && [ ! -e $new ] || { echo 'seed: runs/$name must exist and runs/$new must not'; exit 1; }; python3 $R/make_seed.py $name $new $* && tail -8 $new/input.params && ls -la $new"
   ;;
 status)
   $SSH "squeue -u yying7 -o '%.10i %.26j %.9P %.8T %.11M %.11l %R' | grep -v ' tar_'; cd $R/runs && for d in */; do d=\${d%/}; echo \"== \$d: heartbeat (epoch iteration,monomers) \$(tail -1 \$d/timing.txt 2>/dev/null) | iteration,monomers,E_bond,E_lattice \$(tail -1 \$d/inputassembly.csv 2>/dev/null | cut -d, -f1,2,6,7) | diverged \$(grep -ci diverged \$d/run.log 2>/dev/null) | checkpoint \$(date -r \$d/run.ckpt +%m-%dT%H:%M 2>/dev/null) \$(cat \$d/done.txt 2>/dev/null) | \$(tail -1 \$d/time.txt 2>/dev/null)\"; done"

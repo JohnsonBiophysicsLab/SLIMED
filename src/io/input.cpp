@@ -156,6 +156,14 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 				  << std::endl;
 		return true;
 	}
+	else if (variableNameStr.compare("seedStateFile") == 0 ||
+			 variableNameStr.compare("seedFrom") == 0)
+	{
+		param.seedStateFile = variableValueStr;
+		std::cout << "seedStateFile set to: " << variableValueStr
+				  << std::endl;
+		return true;
+	}
 	else if (variableNameStr.compare("checkpointOutputFile") == 0 ||
 			 variableNameStr.compare("checkpointFile") == 0)
 	{
