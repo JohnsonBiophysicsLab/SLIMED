@@ -202,6 +202,32 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 				  << std::endl;
 		return true;
 	}
+	else if (variableNameStr.compare("trajectoryFormat") == 0)
+	{
+		if (variableValueStr != "csv" && variableValueStr != "binary" && variableValueStr != "both")
+		{
+			throw std::invalid_argument("trajectoryFormat must be csv, binary or both, got " + variableValueStr);
+		}
+		param.trajectoryFormat = variableValueStr;
+		std::cout << "trajectoryFormat set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("trajectoryPrecision") == 0)
+	{
+		if (variableValueStr != "single" && variableValueStr != "double")
+		{
+			throw std::invalid_argument("trajectoryPrecision must be single or double, got " + variableValueStr);
+		}
+		param.trajectoryPrecision = variableValueStr;
+		std::cout << "trajectoryPrecision set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("trajectorySurfaceOutput") == 0)
+	{
+		param.trajectorySurfaceOutput = (variableValueStr.compare("true") == 0);
+		std::cout << "trajectorySurfaceOutput set to: " << variableValueStr << std::endl;
+		return true;
+	}
 	else if (variableNameStr.compare("xyzOutput") == 0)
 	{
 		param.xyzOutput = (variableValueStr.compare("true") == 0);

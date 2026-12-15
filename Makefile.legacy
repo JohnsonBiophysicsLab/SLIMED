@@ -218,6 +218,13 @@ endif
 # Ensure CXX always follows CC
 CXX = $(CC)
 
+# zlib compresses the binary trajectory. Optional, as in CMakeLists.txt.
+HAVE_ZLIB := $(shell echo '\#include <zlib.h>' | $(CXX) -E -x c++ - >/dev/null 2>&1 && echo yes)
+ifeq ($(HAVE_ZLIB),yes)
+	INCS += -DSLIMED_WITH_ZLIB
+	LIBS += -lz
+endif
+
 #---------------OBJECT FILES
 
 ifeq ($(OS),Linux)

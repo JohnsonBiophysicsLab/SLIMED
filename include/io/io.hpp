@@ -28,6 +28,7 @@
 #include "Parameters.hpp"
 #include "linalg/Linear_algebra.hpp"
 #include "Dynamics.hpp"
+#include "io/Trajectory_file.hpp"
 
 /**
  * @brief Remove spaces, tabs and carriage returns from a string
@@ -501,6 +502,29 @@ void dynamics_create_local_files(DynamicMesh &mesh, const DynamicModel &model,
  */
 void dynamics_output_local_frame(DynamicMesh &mesh, const DynamicModel &model,
                                  const std::string &filename);
+
+/**
+ * @name The binary trajectory (Param::trajectoryFormat, io/Trajectory_file.hpp)
+ *
+ * The numbers of the text files above, as arrays of a chunk.
+ * @{
+ */
+/// What the file says about its run: time step, frame interval, counts, and
+/// the header line of EnergyForce.csv.
+std::vector<std::pair<std::string, std::string>> dynamics_trajectory_metadata(const DynamicMesh &mesh);
+
+/// "mesh", with Param::trajectorySurfaceOutput "surface", and with
+/// @p withFaces "faces".
+void dynamics_add_mesh_arrays(slimed::TrajectoryArrays &frame, const DynamicMesh &mesh, bool withFaces);
+
+/// "face_energy" (4 columns) and "vertex_force" (12): the rows of
+/// faceenergy<filename>.csv and vertexforce<filename>.csv.
+void dynamics_add_local_arrays(slimed::TrajectoryArrays &frame, const DynamicMesh &mesh, const DynamicModel &model);
+
+/// "energy": rows [first, last) of the model's record, as write_energy_force_rows().
+void dynamics_add_energy_rows(slimed::TrajectoryArrays &chunk, const Model &model, std::size_t first,
+                              std::size_t last);
+/** @} */
 
 /**
  * @name The dynamics outputs across a checkpoint and a restart

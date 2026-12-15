@@ -1665,7 +1665,7 @@ with the same binary. The driver sets the run up from the parameter file as at t
 files again), loads the checkpoint over it, cuts every output it appends to back to the length
 recorded in the checkpoint (`EnergyForce.csv`, `meshpointinput.csv`, `surfacepointinput.csv`,
 `inputproteins.csv`, `inputassembly.csv`, `inputbox.csv`, `inputEdgeFlips.csv`, the local
-frames), removes the `inputface_<n>.csv` of later iterations, and goes on at the next
+frames, or the binary trajectory of `docs/binary_trajectory.md`), removes the `inputface_<n>.csv` of later iterations, and goes on at the next
 iteration, appending. So a run that was killed after its last checkpoint and had written past
 it loses those rows and writes them again; nothing is repeated or missing. A checkpoint that
 is damaged, cut short, of another mesh or lattice, or the minimizer's, and outputs that are
