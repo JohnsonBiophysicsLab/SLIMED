@@ -162,6 +162,13 @@ void DynamicModel::next_step()
     // The scaffolding's harmonic bond, when a scaffold is in the run (the
     // static scaffold or the protein assembly).
     const bool scaffoldOn = mesh.param.isEnergyHarmonicBondIncluded;
+    // The volume constraint's force. It was evaluated and counted in the
+    // energy but never reached the step, which nothing noticed because the
+    // constraint is refused on every open sheet
+    // (validate_volume_constraint_topology()): only a closed mesh can have
+    // it on. With the constraint off the term is skipped, not added as a
+    // zero, so every run without one steps as it did.
+    const bool volumeOn = mesh.param.uVol != 0.0;
 
     if (mesh.param.fdtConsistentSurfaceUpdate)
     {
@@ -183,6 +190,10 @@ void DynamicModel::next_step()
                 // the same flag.
                 double f = mesh.vertices[i].force.forceCurvature(j, 0) +
                            mesh.vertices[i].force.forceArea(j, 0);
+                if (volumeOn)
+                {
+                    f += mesh.vertices[i].force.forceVolume(j, 0);
+                }
                 if (mesh.param.edgeSpringEnabled)
                 {
                     // Substepped, this step carries the first of the n
@@ -300,6 +311,10 @@ void DynamicModel::next_step()
                                 ? driveForce(i, j)
                                 : mesh.vertices[i].force.forceCurvature(j, 0) +
                                       mesh.vertices[i].force.forceArea(j, 0); // Get force term
+                if (!mesh.param.fdtConsistentSurfaceUpdate && volumeOn)
+                {
+                    forceterm += mesh.vertices[i].force.forceVolume(j, 0);
+                }
                 if (!mesh.param.fdtConsistentSurfaceUpdate && mesh.param.edgeSpringEnabled)
                 {
                     forceterm += mesh.vertices[i].force.forceRegularization(j, 0);

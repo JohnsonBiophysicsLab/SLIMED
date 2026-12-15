@@ -309,6 +309,37 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 		std::cout << "SideY set to: " << variableValueStr << std::endl;
 		return true;
 	}
+	else if (variableNameStr.compare("isSphere") == 0)
+	{
+		if (variableValueStr.compare("true") != 0 && variableValueStr.compare("false") != 0)
+		{
+			throw std::runtime_error("[read_param_file] isSphere must be true or false; got '" +
+									 variableValueStr + "'");
+		}
+		param.isSphere = variableValueStr.compare("true") == 0;
+		std::cout << "isSphere set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("rSphere") == 0)
+	{
+		double radius = 0.0;
+		try
+		{
+			radius = std::stod(variableValueStr);
+		}
+		catch (const std::exception &)
+		{
+			radius = -1.0;
+		}
+		if (!std::isfinite(radius) || radius <= 0.0)
+		{
+			throw std::runtime_error("[read_param_file] rSphere must be a finite number > 0; got '" +
+									 variableValueStr + "'");
+		}
+		param.radius = radius;
+		std::cout << "rSphere set to: " << variableValueStr << std::endl;
+		return true;
+	}
 	else if (variableNameStr.compare("lFace") == 0)
 	{
 		param.lFace = std::stod(variableValueStr);

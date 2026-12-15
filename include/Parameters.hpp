@@ -178,7 +178,18 @@ struct Param
     // membrane size and axes division
     double sideX = 100.0;                           ///< X-axis length for flat membrane
     double sideY = 100.0;                           ///< Y-axis length for flat membrane
-    double radius = 25.0;                          ///< Radius for spherical membrane
+    /**
+     * @brief Build a closed sphere in place of the flat sheet (`isSphere`).
+     *
+     * A geodesic icosphere of limit-surface radius `radius` (`rSphere`)
+     * meshed at about lFace: 10 n^2 + 2 vertices, twelve of them at valence
+     * 5 (mesh/Sphere_mesh.hpp). Every vertex is free, so it needs
+     * boundaryType = Mixed, the mode in which the boundary is a property of
+     * the vertices and not of a grid position. Off by default: every input
+     * written before it existed builds the sheet it always did.
+     */
+    bool isSphere = false;
+    double radius = 25.0;                          ///< Radius for spherical membrane (rSphere)
     double lFace = 5.0;                           ///< lFace
     int nFaceX = -1;                        ///< Number of faces (edges) along X axis for flat membrane
     int nFaceY = -1;                        ///< Number of faces (edges) along Y axis for flat membrane

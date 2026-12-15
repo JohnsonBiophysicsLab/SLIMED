@@ -17,6 +17,7 @@ std::ostream& operator<<(std::ostream& os, const Param& param)
     os << "spontCurv: " << param.spontCurv << std::endl;
     os << "sideX: " << param.sideX << std::endl;
     os << "sideY: " << param.sideY << std::endl;
+    os << "isSphere: " << param.isSphere << std::endl;
     os << "radius: " << param.radius << std::endl;
     os << "lFace: " << param.lFace << std::endl;
     os << "nFaceX: " << param.nFaceX << std::endl;

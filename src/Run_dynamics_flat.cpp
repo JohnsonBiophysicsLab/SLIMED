@@ -189,10 +189,11 @@ void run_dynamics_flat(std::string param_filename) {
     DynamicMesh mesh(inputParam);
     // The generated flat sheet, or the mesh files when the parameters name them.
     setup_mesh_from_parameters(mesh);
-    if (!mesh_comes_from_files(mesh.param))
+    if (mesh_is_generated_sheet(mesh.param))
     {
         // The generated sheet is lifted off z = 0. An imported mesh keeps the
-        // geometry its file gave it.
+        // geometry its file gave it, and the generated sphere stays centred
+        // on the origin.
         for (Vertex& vertex: mesh.vertices){
             vertex.coord.set(2, 0, 10.0);
         }

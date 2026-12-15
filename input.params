@@ -46,12 +46,17 @@ boundaryType = Periodic          # boundary condition type : Fixed, Free, Period
 
 lFace = 5.0 				# target side length of triangular mesh (nm)
 
-# Sphere model not implemented
-# isSphere = false					# sphere mode
-# rSphere = 20.0					# target radius of sphere (nm)
+# Sphere model: a closed vesicle in place of the flat sheet. A geodesic
+# icosphere of limit-surface radius rSphere meshed at about lFace
+# (10 n^2 + 2 vertices, twelve of them at valence 5). Every vertex is free, so
+# it needs boundaryType = Mixed and, for the dynamics, surfaceSolver =
+# iterative and inPlaneDynamicsEnabled = true. A closed surface is also the
+# only mesh uvVolumeConstraint can be used on.
+# isSphere = true					# build the sphere instead of the sheet
+# rSphere = 30.0					# radius of the sphere (nm)
 
 # Flat model
-isFlat = true                                  # flat mode -> surrent only flat mode is supported
+isFlat = true                                  # flat mode (the default; isSphere = true replaces it)
 sideX = 300.0                                  # target X side length of flat membrane (nm)
 sideY = 300.0                                  # target Y side length of flat membrane (nm)
 
