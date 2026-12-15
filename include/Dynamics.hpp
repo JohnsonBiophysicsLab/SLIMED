@@ -495,6 +495,15 @@ public:
      */
     void mesh_force_substeps();
 
+    /// A restarted run appends to the logs of the run it continues, which
+    /// already carry their headers (io/Dynamics_checkpoint.hpp).
+    void mark_logs_continued()
+    {
+        beadLogHeaderWritten = true;
+        boxLogHeaderWritten = true;
+        lipidLogHeaderWritten = true;
+    }
+
 private:
     bool beadLogHeaderWritten = false;
     bool boxLogHeaderWritten = false;

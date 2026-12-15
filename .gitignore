@@ -190,3 +190,11 @@ data/example/input.params
 data/example/vertex_initial_step_0.csv
 # Rendered copies of the markdown notes; regenerate rather than track
 docs/*.pdf
+
+# Generated figures and animations: regenerate from the scripts in analysis/
+# rather than track them. Images already tracked stay tracked; a new one
+# that a document must show needs `git add -f`.
+analysis/**/*.gif
+analysis/**/*.png
+docs/figures/*.gif
+docs/figures/*.png

@@ -511,7 +511,12 @@ TEST(RunDriversFlatTest, ANearlyRelaxedSheetKeepsLoweringItsEnergy)
     EXPECT_LT(energy.back()[kEnergyTotalColumn], energy.front()[kEnergyTotalColumn]);
 }
 
-TEST(RunDriversFlatTest, ScaffoldingRunLiftsTheSheetAndRestartsWithItsBonds)
+namespace
+{
+/// The minimizer on a sheet wrapped around the 392-mer, then a restart from
+/// its checkpoint, with the bond on `site`. `monotoneFrom` is the first row
+/// of EnergyForce.csv from which the total must have fallen by the last row.
+void scaffolding_run_and_restart(const std::string &site, int iterations, std::size_t monotoneFrom)
 {
     const std::string scaffold = repo_path("data/csv/GagR50_392.csv");
     ScratchRunDirectory dir;
@@ -524,8 +529,9 @@ TEST(RunDriversFlatTest, ScaffoldingRunLiftsTheSheetAndRestartsWithItsBonds)
                                            "meshpointOutput = false",
                                            "isEnergyHarmonicBondIncluded = true",
                                            "scaffoldingFileName = " + scaffold,
-                                           "scaffoldingZeroPlaneZ = 45.0"};
-    write_params("cap", with(base, {"maxIterations = 3",
+                                           "scaffoldingZeroPlaneZ = 45.0",
+                                           "scaffoldingBindingSite = " + site};
+    write_params("cap", with(base, {"maxIterations = " + std::to_string(iterations),
                                     "checkpointOutputInterval = 2",
                                     "checkpointOutputFile = cap.chk"}));
     run_flat("cap");
@@ -539,22 +545,40 @@ TEST(RunDriversFlatTest, ScaffoldingRunLiftsTheSheetAndRestartsWithItsBonds)
     }
     EXPECT_GT(maxZ, 1.0);
     const auto first = read_numeric_csv("EnergyForce.csv", 1);
-    ASSERT_EQ(first.size(), 3u);
+    ASSERT_EQ(first.size(), static_cast<std::size_t>(iterations));
     expect_all_finite(first, "EnergyForce.csv");
     EXPECT_GT(first.front()[3], 0.0); // E_HarmonicBond
-    EXPECT_LT(first.back()[kEnergyTotalColumn], first.front()[kEnergyTotalColumn]);
+    EXPECT_LT(first.back()[kEnergyTotalColumn], first[monotoneFrom][kEnergyTotalColumn]);
 
     // The restart re-establishes the bond correspondence and carries on.
-    write_params("cap_restart", with(base, {"maxIterations = 5",
+    write_params("cap_restart", with(base, {"maxIterations = " + std::to_string(iterations + 2),
                                             "restartInputFile = cap.chk",
                                             "checkpointOutputInterval = 0"}));
     run_flat("cap_restart");
     const auto second = read_numeric_csv("EnergyForce.csv", 1);
-    ASSERT_EQ(second.size(), 5u);
+    ASSERT_EQ(second.size(), static_cast<std::size_t>(iterations + 2));
     expect_all_finite(second, "EnergyForce.csv after restart");
     EXPECT_GT(second.back()[3], 0.0);
     EXPECT_NEAR(second.front()[kEnergyTotalColumn], first.front()[kEnergyTotalColumn],
                 1e-5 * std::abs(first.front()[kEnergyTotalColumn]));
+}
+} // namespace
+
+TEST(RunDriversFlatTest, ScaffoldingRunLiftsTheSheetAndRestartsWithItsBonds)
+{
+    scaffolding_run_and_restart("vertex", 3, 0);
+}
+
+TEST(RunDriversFlatTest, ScaffoldingRunOnTheSurfaceBondLowersItsEnergyAndRestarts)
+{
+    // The default binding. The total rises after the first step (5313 ->
+    // 5946 pN nm, 2026-12-01) and falls from the second row on. The rise is
+    // the minimizer's spring-constant ramp, which scales springConst by
+    // springConstScaler (4.5 -> 5.92 pN/nm) at iteration 0: the bond energy
+    // goes 3355 -> 4288 pN nm. It is not a re-binding; the minimizer re-finds
+    // the foot points only every propagateScaffoldingInterv iterations from
+    // iteration 1000 on, so there is none in this run.
+    scaffolding_run_and_restart("surface", 6, 1);
 }
 
 TEST(RunDriversFlatTest, MixedBoundaryExportsTheTypedMesh)

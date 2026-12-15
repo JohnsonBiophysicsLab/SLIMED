@@ -535,4 +535,86 @@ void SurfaceSolver::refresh_image_offsets(const Mesh &mesh)
     }
 }
 
+void SurfaceSolver::save_state(BinaryWriter &out) const
+{
+    out.tag("surface-solver");
+    out.i32(nVertices_);
+    out.i64(topologyVersion);
+    out.vec(valence_);
+    out.vec(pinned_);
+    out.vec(compactOfVertex_);
+    out.vec(freeOfCompact_);
+    out.vec(rowStart_);
+    out.vec(column_);
+    out.vec(pinnedRowStart_);
+    out.vec(pinnedColumn_);
+    out.flag(perVertexBoundary_);
+    out.vec(imageRoot_);
+    out.vec(imageOffset_);
+    out.vec(imageVertices_);
+    out.vec(neighbourOffsetSum_);
+    out.f64(lastResidual_);
+}
+
+void SurfaceSolver::load_state(BinaryReader &in, int nVertices)
+{
+    // Into a copy: a file that turns out not to fit leaves this one alone.
+    SurfaceSolver loaded;
+    loaded.tolerance = tolerance;
+    loaded.maxIterations = maxIterations;
+    in.tag("surface-solver");
+    loaded.nVertices_ = in.i32();
+    loaded.topologyVersion = in.i64();
+    in.vec(loaded.valence_);
+    in.vec(loaded.pinned_);
+    in.vec(loaded.compactOfVertex_);
+    in.vec(loaded.freeOfCompact_);
+    in.vec(loaded.rowStart_);
+    in.vec(loaded.column_);
+    in.vec(loaded.pinnedRowStart_);
+    in.vec(loaded.pinnedColumn_);
+    loaded.perVertexBoundary_ = in.flag();
+    in.vec(loaded.imageRoot_);
+    in.vec(loaded.imageOffset_);
+    in.vec(loaded.imageVertices_);
+    in.vec(loaded.neighbourOffsetSum_);
+    loaded.lastResidual_ = in.f64();
+
+    const std::size_t n = static_cast<std::size_t>(nVertices);
+    const std::size_t nFree = loaded.freeOfCompact_.size();
+    bool consistent = loaded.nVertices_ == nVertices && loaded.valence_.size() == n && loaded.pinned_.size() == n &&
+                      loaded.compactOfVertex_.size() == n && nFree <= n && loaded.rowStart_.size() == nFree + 1 &&
+                      loaded.pinnedRowStart_.size() == nFree + 1 &&
+                      loaded.rowStart_.back() == static_cast<int>(loaded.column_.size()) &&
+                      loaded.pinnedRowStart_.back() == static_cast<int>(loaded.pinnedColumn_.size());
+    if (consistent && loaded.perVertexBoundary_)
+    {
+        consistent = loaded.imageRoot_.size() == n && loaded.imageOffset_.size() == 3 * n &&
+                     loaded.neighbourOffsetSum_.size() == 3 * nFree;
+    }
+    for (std::size_t i = 0; consistent && i < loaded.column_.size(); i++)
+    {
+        consistent = loaded.column_[i] >= 0 && static_cast<std::size_t>(loaded.column_[i]) < nFree;
+    }
+    for (std::size_t i = 0; consistent && i < loaded.pinnedColumn_.size(); i++)
+    {
+        consistent = loaded.pinnedColumn_[i] >= 0 && loaded.pinnedColumn_[i] < nVertices;
+    }
+    for (std::size_t i = 0; consistent && i < nFree; i++)
+    {
+        consistent = loaded.freeOfCompact_[i] >= 0 && loaded.freeOfCompact_[i] < nVertices &&
+                     loaded.rowStart_[i] <= loaded.rowStart_[i + 1] &&
+                     loaded.pinnedRowStart_[i] <= loaded.pinnedRowStart_[i + 1];
+    }
+    for (std::size_t i = 0; consistent && i < loaded.imageVertices_.size(); i++)
+    {
+        consistent = loaded.imageVertices_[i] >= 0 && loaded.imageVertices_[i] < nVertices;
+    }
+    if (!consistent)
+    {
+        throw std::runtime_error("the checkpoint's surface solver does not fit this mesh");
+    }
+    *this = loaded;
+}
+
 } // namespace slimed

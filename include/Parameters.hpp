@@ -132,6 +132,34 @@ struct Param
     std::string restartInputFile = ""; ///< Optional checkpoint file to restart from
     std::string checkpointOutputFile = "slimed_restart.chk"; ///< Checkpoint file written during minimization
     int checkpointOutputInterval = 1000; ///< Iteration interval for checkpoint writes; <=0 disables checkpointing
+    /**
+     * @brief Whether the parameter file named checkpointOutputFile or
+     * checkpointOutputInterval at all.
+     *
+     * The minimizer checkpoints by default and does not read this. The
+     * dynamics driver never wrote a checkpoint, so it does only when it is
+     * asked to: with one of the two keys given and the interval positive.
+     * A dynamics input that names neither runs, and writes, exactly as it
+     * did before the driver could checkpoint. See docs/protein_assembly.md,
+     * "Checkpoint and restart".
+     */
+    bool checkpointKeysGiven = false;
+    /**
+     * @brief A seed state the dynamics driver starts from instead of the
+     * flat sheet (io/Dynamics_seed.hpp): the control points, the
+     * connectivity, the box and the assembled subunits of one trajectory
+     * frame of an earlier run, in a text file that
+     * analysis/nerdss_lattice/make_seed.py writes from that run's outputs.
+     *
+     * Not a restart: a frame does not hold everything the run carried (a
+     * subunit's rotation about its normal, the edge numbering the flips are
+     * drawn by, the coordinates past their 8 printed digits), so the seeded
+     * run is a new trajectory that starts at the frame's iteration from the
+     * frame's configuration. Ignored when restartInputFile is given: a
+     * seeded run's own checkpoint holds its whole state. See
+     * docs/protein_assembly.md, "Starting from a frame".
+     */
+    std::string seedStateFile = "";
 
     // physical constants
     double kCurv = 83.4;  ///< Bending modulus i.e. curvature constant (kc)
@@ -329,6 +357,20 @@ struct Param
      * distance, -|r| below the plane, whose energy jumps by 2 k lbond |r|
      * where a vertex beside its point crosses the plane. See
      * Mesh::calculate_scaffolding_energy_force().
+     *
+     * The bond to a point of the limit surface (scaffoldingBindingSite =
+     * surface) reads this as a switch only. > 0: the far side's charge,
+     * 2 k lbond |d| in the signed distance, is turned on with the square of
+     * the cosine of the angle between the bond and the far direction, so the
+     * energy is the signed distance's on the near side and straight behind
+     * and C1 in between. It has no width of its own: a wall rounded over a
+     * width would leave a second minimum just behind the membrane, which the
+     * signed rule is there to remove. 0: the signed distance, which jumps
+     * where an oblique bond changes side. See
+     * Mesh::scaffolding_surface_bond().
+     *
+     * The plain bond (scaffoldingBondSigned = false) has no side, and this
+     * key does nothing to it at either site.
      */
     double harmonicBondSideWidth = 1.0;
     double relaxLengthRatioApproximation = 1.0;                  ///< ratio of relax length to cap length approximation
@@ -1081,6 +1123,266 @@ struct Param
     double thermalFluctuationMinTemperatureKelvin = 298.0; ///< Lower bound for annealed temperature in Kelvin
     double thermalFluctuationCoolingRate = 1.0;       ///< Multiplicative cooling rate after each thermal trial
     double thermalFluctuationStepScale = 0.02;        ///< Gaussian displacement std. dev. as a fraction of lFace
+
+    /**
+     * @name Protein assembly in the dynamics (Param::proteinAssembly*)
+     *
+     * A protein lattice that grows one monomer at a time while the membrane
+     * runs its Brownian dynamics, so that the assembly pathway -- not only
+     * the final bound state the minimizer finds -- carries a time. The
+     * lattice is the scaffolding point cloud (scaffoldingFileName): every
+     * point is a monomer's centre of mass, and the lattice bonds are the
+     * pairs closer than proteinAssemblyBondCutoff. The run starts with one
+     * monomer bonded to the membrane and adds a lattice neighbour of the
+     * assembled cluster every proteinAssemblyAddInterval iterations, either
+     * unconditionally or through a Metropolis test, until every monomer of
+     * the file is in. Each assembled monomer is tied to its nearest control
+     * point by the harmonic bond (springConst, lbond), as in the minimizer.
+     *
+     * The proteins have no Brownian dynamics of their own ("implicit"
+     * protein dynamics): between additions they relax down the force the
+     * membrane exerts on them, with the mobility below, and in the bonded
+     * mode down the lattice's internal energy as well. See
+     * docs/protein_assembly.md. Dynamics only; off by default, and a run
+     * with it off is unchanged to the byte.
+     * @{
+     */
+    bool proteinAssemblyEnabled = false;
+    /**
+     * @brief "rigid" or "bonded".
+     *
+     * rigid: the lattice is one rigid body, as in the minimizer's scaffold
+     * propagation; it translates down the total membrane force, and every
+     * monomer keeps its lattice position relative to the others.
+     * bonded: every assembled monomer is a rigid subunit of its own, and the
+     * lattice is held together by the NERDSS-style bond energy, quadratic
+     * in the interface separation sigma and in the bond angles (theta1,
+     * theta2, the torsions phi1, phi2 where defined, and omega) of every
+     * lattice bond, with the stiffnesses gagKsigma, gagKtheta, gagKphi and
+     * gagKomega. A newly added monomer is placed where its assembled
+     * neighbours' frames put it.
+     */
+    std::string proteinAssemblyMode = "rigid";
+    /// Index of the first monomer in the file, or -1 for a random one (randomSeed).
+    int proteinAssemblyFirstMonomer = -1;
+    /// Iterations between two addition attempts.
+    int proteinAssemblyAddInterval = 1000;
+    /// Iteration of the first addition attempt after the seed monomer.
+    int proteinAssemblyStartIteration = 0;
+    /**
+     * @brief Which neighbour of the cluster is tried next: "random" (uniform
+     * over the monomers bonded to the cluster), "nearest" (the one closest
+     * to the cluster's centroid, so the cluster stays compact), or "ordered"
+     * (the lowest file index among them).
+     */
+    std::string proteinAssemblySelection = "random";
+    /// Lattice bond cutoff, nm; a value <= 0 means 1.5 times the shortest pair distance.
+    double proteinAssemblyBondCutoff = -1.0;
+    /**
+     * @brief "always" or "metropolis". Under "metropolis" a trial addition is
+     * accepted with probability min(1, exp(-(dE + dG) / kT)), dE being the
+     * membrane-bond and lattice-bond energy the new monomer would carry
+     * where it is placed and dG = proteinAssemblyBindingEnergy; a rejected
+     * trial is tried again, on a fresh candidate, at the next interval.
+     */
+    std::string proteinAssemblyAcceptance = "always";
+    /// Binding free energy of one monomer, pN.nm; negative favours assembly.
+    double proteinAssemblyBindingEnergy = 0.0;
+    /// Where the seed monomer is put in the membrane plane, nm.
+    double proteinAssemblyCenterX = 0.0;
+    double proteinAssemblyCenterY = 0.0;
+    /// Translational mobility of a monomer (bonded) or the lattice (rigid), nm/(pN us).
+    double proteinAssemblyMobility = 0.1;
+    /// Rotational mobility of a monomer in the bonded mode, 1/(pN nm us).
+    double proteinAssemblyRotationalMobility = 0.01;
+    /// Iterations between two relaxation steps of the proteins (1 = every step).
+    int proteinAssemblyPropagateInterval = 1;
+    /// Euler substeps of each relaxation step.
+    int proteinAssemblyPropagateSubsteps = 1;
+    /// Distance from a COM to its interface along each lattice bond, nm (bonded mode).
+    double proteinAssemblyInterfaceDistance = 1.5;
+    /**
+     * @brief Iterations between re-bindings of the assembled monomers to
+     * their nearest vertex: 1 (the default) every step, 0 once, when the
+     * monomer is added, and never again.
+     *
+     * Bonded to its nearest vertex at every step, a monomer's bond energy
+     * is a continuous function of the configuration (two vertices swap at
+     * equal distance), so the rule is conservative and the lattice can
+     * slide under the membrane, as a protein bound to a fluid bilayer does.
+     * Bound once, the lattice is anchored to the vertices it found.
+     */
+    int proteinAssemblyRebindInterval = 1;
+    /**
+     * @brief How the lattice force and torque on a subunit are evaluated
+     * (bonded mode): "analytic" (closed form, include/dynamics/Lattice_kernel.hpp)
+     * or "finite-difference" (central differences of the interaction energy,
+     * twelve evaluations per subunit; the original scheme, kept for
+     * comparison).
+     */
+    std::string proteinAssemblyLatticeForces = "analytic";
+    /**
+     * @brief Where the lattice energy that a run reports comes from (bonded
+     * mode): "kernel" (the default) or "mesh".
+     *
+     * The lattice energy drives nothing in a dynamics run; it is a column
+     * of the energy record and of the assembly log, and part of E_Total.
+     * "mesh" is Mesh::calculate_gag_scaffolding_internal_energy(), which
+     * walks every interaction through string-keyed lookups and Matrix
+     * temporaries and costs about 13 lattice force evaluations. "kernel"
+     * takes the energy from one pass of the closed-form kernel
+     * (include/dynamics/Lattice_kernel.hpp) each time the assembly leaves
+     * the lattice in a new state: the same function, equal to the Mesh's
+     * to 1e-9 of itself, for the cost of one force evaluation. The
+     * trajectory is the same to the last bit either way; with "mesh" the
+     * energy columns are too. See docs/protein_assembly.md section 14.
+     */
+    std::string proteinAssemblyLatticeEnergy = "kernel";
+    /**
+     * @brief How the subunits are advanced over a relaxation step (bonded
+     * mode): "euler", explicit, in the substeps the stiffness asks for
+     * (relaxation_substeps()), or "implicit", one backward Euler step
+     * solved by Newton's method with a matrix-free conjugate-gradient
+     * solve, stable at any mobility * stiffness * dt; the membrane's force
+     * is held over the step in both.
+     */
+    std::string proteinAssemblyLatticeIntegrator = "euler";
+    /// Relative residual at which the implicit step's conjugate-gradient
+    /// solve stops; Newton stops when the step residual is below this times
+    /// the displacement (plus 1e-12 nm). Its cost is one lattice force
+    /// evaluation per CG iteration.
+    double proteinAssemblyImplicitTolerance = 1.0e-4;
+    /// Newton iterations of the implicit step: 1 is the linearly implicit
+    /// (Rosenbrock-Euler) step, first-order accurate like the full backward
+    /// Euler step; more re-solve from the updated configuration.
+    int proteinAssemblyImplicitNewtonIterations = 1;
+    /**
+     * @brief Cap on what one implicit lattice step may move a subunit: this
+     * many nm of translation and this many nm of interface travel
+     * (rotation <= cap / proteinAssemblyInterfaceDistance, in rad). 0 (the
+     * default) is no cap, the step as it was.
+     *
+     * The step solves a linearization about the current state. A monomer
+     * that closes a ring is placed at the mean of what its assembled
+     * neighbours predict, and on a lattice that has deformed the two
+     * predictions differ, by 0.1 to 0.6 nm on the 2.6 nm lattice of
+     * data/csv/GagR50_392.csv; at gagK* = 1000 the solve then moves a
+     * neighbour by 0.9 nm in one step, past interface bonds whose rest
+     * length is 0.5 to 1.5 nm, and the lattice blows up (2026-12-01,
+     * analysis/lattice_sweep). With a cap the conjugate-gradient iteration
+     * stops where the step first reaches it (Steihaug's truncation), which
+     * is a descent step of the same quadratic model, and the closure
+     * relaxes over the next few steps instead.
+     */
+    double proteinAssemblyImplicitMaxStep = 0.0;
+    /**
+     * @brief Preconditioner of the implicit step's conjugate gradients:
+     * "factor" (the default) or "none".
+     *
+     * Unpreconditioned, the solve takes about 4.7 sqrt(1 + mobility * k *
+     * dt) iterations, each a lattice force evaluation: 46 to 56 a step at
+     * gagK* = 1000 and dt = 0.06 us, 155 to 180 at gagKtheta = 10^4, more
+     * with the step. "factor" preconditions with a sparse Cholesky
+     * factorization of I + dt S H S built from the lattice's bond Hessians
+     * (ProteinAssembly::build_lattice_factor, Block_cholesky.hpp) and kept
+     * while it stays good: 2 to 7 iterations at any stiffness and step.
+     * With it the solve also drops the antisymmetric term the torque
+     * leaves in the operator (half the torque crossed with the rotation),
+     * on which conjugate gradients stall in strained states; one Newton
+     * iteration then differs from the unpreconditioned one at the order of
+     * the linearization's own error, and Newton iterated to convergence
+     * gives the same step. "none" is the solve of before 2026-12-04,
+     * arithmetic unchanged. The factor is rebuilt when a subunit is added
+     * and on proteinAssemblyImplicitRefreshIterations. See
+     * docs/protein_assembly.md section 13 and docs/integrator_options.md.
+     */
+    std::string proteinAssemblyImplicitPreconditioner = "factor";
+    /// The factor is rebuilt once the solves since its last build have
+    /// together taken this many more conjugate-gradient iterations than
+    /// they would have at the count of the first solve after that build.
+    /// A build costs about 35 preconditioned iterations, so the rule
+    /// spends on rebuilding about what the stale factor has cost; measured
+    /// on a thermal 796-mer, budgets of 0, 60 and never differ by 15 % in
+    /// run time and not at all in the energies.
+    int proteinAssemblyImplicitRefreshIterations = 60;
+    /// Ceiling on the conjugate-gradient iterations of one implicit solve.
+    /// A solve that stops here has not reached the tolerance; the run
+    /// counts them (ProteinAssembly::solverCeilingHits) and reports the
+    /// count at its end.
+    int proteinAssemblyImplicitMaxIterations = 200;
+    /**
+     * @brief Whether the scaffolding bond is the signed rule of the
+     * minimizer (true, the default) or a plain harmonic bond on the
+     * distance (false).
+     *
+     * The signed rule counts the distance negative when the vertex lies
+     * below the point and reverses the force there, to keep the membrane on
+     * the outer side of the lattice in a minimization. In the dynamics that
+     * branch pushes the lattice away from a membrane that has crossed it
+     * with a force that grows with the separation, which is a runaway. The
+     * plain bond, (k/2)(|x_v - x_p| - l)^2, restores from either side.
+     */
+    bool scaffoldingBondSigned = true;
+    /**
+     * @brief Which side of the membrane the signed rule calls the far side:
+     * "z" (the default, the minimizer's rule) or "normal".
+     *
+     * z: the bonded membrane point lies below the scaffolding point along
+     * the lab z axis. Right for a lattice under a sheet that stays a graph
+     * over the x-y plane; wrong once the lattice reaches past its equator,
+     * where the membrane it is bonded to is below it and the rule fires on
+     * a bond at its rest length.
+     *
+     * normal: the scaffolding point lies on the outer side of the membrane,
+     * (x_b - p) . n < 0 with n the normal of the limit surface at the bonded
+     * point x_b, oriented to the side of the sheet that faced +z when the
+     * bond was first evaluated (the mesh's winding, which neither the
+     * dynamics nor an edge flip changes). On a sheet that is a graph the
+     * two rules are the same rule. Needs scaffoldingBindingSite = surface
+     * and a mesh that starts as a sheet facing z.
+     *
+     * Why it exists: the plain bond (scaffoldingBondSigned = false) has a
+     * minimum on either side of the membrane, and a strained lattice takes
+     * the other one. The 3761-mer of analysis/nerdss_lattice passed through
+     * the membrane with 1487 subunits in, within 1 ms (2026-12-03).
+     */
+    std::string scaffoldingBondSignedBy = "z";
+    /**
+     * @brief What on the membrane a scaffolding point is bonded to: "surface"
+     * (the default since 2026-12-01) or "vertex" (the default before; a
+     * parameter file written for it needs scaffoldingBindingSite = vertex to
+     * reproduce its run).
+     *
+     * vertex: the nearest control point, as the minimizer has always done.
+     * On a mesh coarser than the lattice (lFace 20 against a 4 nm lattice)
+     * several monomers then share one control point: five springs of rest
+     * length lbond meeting in a point pull the lattice into a sphere of
+     * radius lbond about it, a shape that has nothing to do with the
+     * membrane's, and the bond energy doubles (63 against 30 kT for the
+     * 109-mer, analysis/implicit_assembly/production_table.md).
+     *
+     * surface: the closest point of the Loop limit surface, the membrane the
+     * bending energy is integrated over, kept as a face and barycentric
+     * coordinates (b0, b1, b2) on its corners. The bonded point is
+     * x = sum_k w_k(b) X_k over the face's control points
+     * (include/mesh/Limit_surface_point.hpp) and the bond force F on it is
+     * the nodal force w_k F. Every monomer has its own foot point, so the
+     * bond is the distance to the membrane whatever the mesh size. The foot
+     * point is re-found on the same schedule as the vertex was
+     * (proteinAssemblyRebindInterval; every correspondence search of the
+     * minimizer), and an edge flip carries it onto the new triangles
+     * (Mesh::scaffolding_carry_after_flip()), with the bond energy in the
+     * flip's Metropolis difference.
+     */
+    std::string scaffoldingBindingSite = "surface";
+    /**
+     * @brief Under scaffoldingBindingSite = surface: 0 (the default) binds
+     * to the closest point itself; n >= 1 to the closest node of the
+     * barycentric lattice with n intervals per edge, (i, j, k) / n, so that
+     * n = 1 is the limit position of a corner and a large n approaches 0.
+     */
+    int scaffoldingBindingResolution = 0;
+    /** @} */
 
     // insertion
     bool isInsertionIncluded = false;

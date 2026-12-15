@@ -158,10 +158,19 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 				  << std::endl;
 		return true;
 	}
+	else if (variableNameStr.compare("seedStateFile") == 0 ||
+			 variableNameStr.compare("seedFrom") == 0)
+	{
+		param.seedStateFile = variableValueStr;
+		std::cout << "seedStateFile set to: " << variableValueStr
+				  << std::endl;
+		return true;
+	}
 	else if (variableNameStr.compare("checkpointOutputFile") == 0 ||
 			 variableNameStr.compare("checkpointFile") == 0)
 	{
 		param.checkpointOutputFile = variableValueStr;
+		param.checkpointKeysGiven = true;
 		std::cout << "checkpointOutputFile set to: " << variableValueStr
 				  << std::endl;
 		return true;
@@ -170,6 +179,7 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 			 variableNameStr.compare("checkpointInterval") == 0)
 	{
 		param.checkpointOutputInterval = std::stoi(variableValueStr);
+		param.checkpointKeysGiven = true;
 		std::cout << "checkpointOutputInterval set to: " << variableValueStr
 				  << std::endl;
 		return true;
@@ -926,6 +936,243 @@ bool import_kv_string(std::string variableNameStr, std::string variableValueStr,
 	{
 		param.externalForceStopIteration = std::stoi(variableValueStr);
 		std::cout << "externalForceStopIteration set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	// Protein assembly in the dynamics; see docs/protein_assembly.md.
+	else if (variableNameStr.compare("proteinAssemblyEnabled") == 0)
+	{
+		param.proteinAssemblyEnabled = (variableValueStr.compare("true") == 0);
+		std::cout << "proteinAssemblyEnabled set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyMode") == 0)
+	{
+		param.proteinAssemblyMode = variableValueStr;
+		std::cout << "proteinAssemblyMode set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyFirstMonomer") == 0)
+	{
+		param.proteinAssemblyFirstMonomer = std::stoi(variableValueStr);
+		std::cout << "proteinAssemblyFirstMonomer set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyAddInterval") == 0)
+	{
+		param.proteinAssemblyAddInterval = std::stoi(variableValueStr);
+		std::cout << "proteinAssemblyAddInterval set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyStartIteration") == 0)
+	{
+		param.proteinAssemblyStartIteration = std::stoi(variableValueStr);
+		std::cout << "proteinAssemblyStartIteration set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblySelection") == 0)
+	{
+		param.proteinAssemblySelection = variableValueStr;
+		std::cout << "proteinAssemblySelection set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyBondCutoff") == 0)
+	{
+		param.proteinAssemblyBondCutoff = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyBondCutoff set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyAcceptance") == 0)
+	{
+		param.proteinAssemblyAcceptance = variableValueStr;
+		std::cout << "proteinAssemblyAcceptance set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyBindingEnergy") == 0)
+	{
+		param.proteinAssemblyBindingEnergy = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyBindingEnergy set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyCenterX") == 0)
+	{
+		param.proteinAssemblyCenterX = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyCenterX set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyCenterY") == 0)
+	{
+		param.proteinAssemblyCenterY = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyCenterY set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyMobility") == 0)
+	{
+		param.proteinAssemblyMobility = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyMobility set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyRotationalMobility") == 0)
+	{
+		param.proteinAssemblyRotationalMobility = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyRotationalMobility set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyPropagateInterval") == 0)
+	{
+		param.proteinAssemblyPropagateInterval = std::stoi(variableValueStr);
+		std::cout << "proteinAssemblyPropagateInterval set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyPropagateSubsteps") == 0)
+	{
+		param.proteinAssemblyPropagateSubsteps = std::stoi(variableValueStr);
+		std::cout << "proteinAssemblyPropagateSubsteps set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyInterfaceDistance") == 0)
+	{
+		param.proteinAssemblyInterfaceDistance = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyInterfaceDistance set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyRebindInterval") == 0)
+	{
+		param.proteinAssemblyRebindInterval = std::stoi(variableValueStr);
+		std::cout << "proteinAssemblyRebindInterval set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyLatticeForces") == 0)
+	{
+		param.proteinAssemblyLatticeForces = variableValueStr;
+		std::cout << "proteinAssemblyLatticeForces set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyLatticeEnergy") == 0)
+	{
+		if (variableValueStr != "kernel" && variableValueStr != "mesh")
+		{
+			throw std::runtime_error("proteinAssemblyLatticeEnergy must be kernel or mesh, got '" + variableValueStr + "'");
+		}
+		param.proteinAssemblyLatticeEnergy = variableValueStr;
+		std::cout << "proteinAssemblyLatticeEnergy set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyLatticeIntegrator") == 0)
+	{
+		param.proteinAssemblyLatticeIntegrator = variableValueStr;
+		std::cout << "proteinAssemblyLatticeIntegrator set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyImplicitTolerance") == 0)
+	{
+		param.proteinAssemblyImplicitTolerance = std::stod(variableValueStr);
+		std::cout << "proteinAssemblyImplicitTolerance set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyImplicitMaxStep") == 0)
+	{
+		const double value = std::stod(variableValueStr);
+		if (!(value >= 0.0))
+		{
+			throw std::runtime_error("proteinAssemblyImplicitMaxStep must be 0 (no cap) or positive; got \"" +
+									 variableValueStr + "\"");
+		}
+		param.proteinAssemblyImplicitMaxStep = value;
+		std::cout << "proteinAssemblyImplicitMaxStep set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyImplicitPreconditioner") == 0)
+	{
+		if (variableValueStr != "factor" && variableValueStr != "none")
+		{
+			throw std::runtime_error("proteinAssemblyImplicitPreconditioner must be factor or none; got \"" +
+									 variableValueStr + "\"");
+		}
+		param.proteinAssemblyImplicitPreconditioner = variableValueStr;
+		std::cout << "proteinAssemblyImplicitPreconditioner set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyImplicitRefreshIterations") == 0)
+	{
+		const int value = std::stoi(variableValueStr);
+		if (value < 0)
+		{
+			throw std::runtime_error("proteinAssemblyImplicitRefreshIterations must not be negative; got \"" +
+									 variableValueStr + "\"");
+		}
+		param.proteinAssemblyImplicitRefreshIterations = value;
+		std::cout << "proteinAssemblyImplicitRefreshIterations set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyImplicitMaxIterations") == 0)
+	{
+		const int value = std::stoi(variableValueStr);
+		if (value < 1)
+		{
+			throw std::runtime_error("proteinAssemblyImplicitMaxIterations must be at least 1; got \"" +
+									 variableValueStr + "\"");
+		}
+		param.proteinAssemblyImplicitMaxIterations = value;
+		std::cout << "proteinAssemblyImplicitMaxIterations set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("proteinAssemblyImplicitNewtonIterations") == 0)
+	{
+		param.proteinAssemblyImplicitNewtonIterations = std::stoi(variableValueStr);
+		std::cout << "proteinAssemblyImplicitNewtonIterations set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("scaffoldingBondSigned") == 0)
+	{
+		param.scaffoldingBondSigned = (variableValueStr.compare("true") == 0);
+		std::cout << "scaffoldingBondSigned set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("scaffoldingBondSignedBy") == 0)
+	{
+		if (variableValueStr.compare("z") != 0 && variableValueStr.compare("normal") != 0)
+		{
+			throw std::runtime_error("scaffoldingBondSignedBy must be \"z\" or \"normal\"; got \"" +
+			                         variableValueStr + "\"");
+		}
+		param.scaffoldingBondSignedBy = variableValueStr;
+		std::cout << "scaffoldingBondSignedBy set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("scaffoldingBindingSite") == 0)
+	{
+		if (variableValueStr.compare("vertex") != 0 && variableValueStr.compare("surface") != 0)
+		{
+			throw std::runtime_error("scaffoldingBindingSite must be \"vertex\" or \"surface\"; got \"" +
+			                         variableValueStr + "\"");
+		}
+		param.scaffoldingBindingSite = variableValueStr;
+		std::cout << "scaffoldingBindingSite set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("scaffoldingBindingResolution") == 0)
+	{
+		param.scaffoldingBindingResolution = std::stoi(variableValueStr);
+		if (param.scaffoldingBindingResolution < 0)
+		{
+			throw std::runtime_error("scaffoldingBindingResolution must be 0 (the closest point) or a "
+			                         "positive number of intervals per edge; got " + variableValueStr);
+		}
+		std::cout << "scaffoldingBindingResolution set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	// The harmonic bond between a scaffolding point and its vertex: these two
+	// had no key and could only be changed by editing Parameters.hpp.
+	else if (variableNameStr.compare("scaffoldingBondLength") == 0)
+	{
+		param.lbond = std::stod(variableValueStr);
+		std::cout << "scaffoldingBondLength (lbond) set to: " << variableValueStr << std::endl;
+		return true;
+	}
+	else if (variableNameStr.compare("scaffoldingSpringConstant") == 0)
+	{
+		param.springConst = std::stod(variableValueStr);
+		std::cout << "scaffoldingSpringConstant (springConst) set to: " << variableValueStr << std::endl;
 		return true;
 	}
 	// A rigid bead pushed through the membrane; see docs/bead_push_benchmark.md.

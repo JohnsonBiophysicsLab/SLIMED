@@ -463,3 +463,36 @@ void dynamics_create_local_files(DynamicMesh &mesh, const DynamicModel &model,
  */
 void dynamics_output_local_frame(DynamicMesh &mesh, const DynamicModel &model,
                                  const std::string &filename);
+
+/**
+ * @name The dynamics outputs across a checkpoint and a restart
+ * (io/Dynamics_checkpoint.hpp)
+ * @{
+ */
+/// Push what the open trajectory and local-output files hold to disk, so
+/// that their lengths on disk are the lengths of what has been written.
+void dynamics_flush_output_files();
+
+/**
+ * @brief Open the trajectory files (and with @p localOutput the
+ * local-output files) of an earlier run of this name for appending, without
+ * writing a frame: what a restarted run does in place of
+ * dynamics_create_trajectory_files().
+ * @throw std::runtime_error if a file cannot be opened.
+ */
+void dynamics_resume_output_files(const std::string &filename, bool localOutput);
+
+/// The connectivity version of the last per-frame face file, and its
+/// setter for a restart: see dynamics_output_face_frame().
+long long dynamics_last_face_frame_topology_version();
+void dynamics_set_last_face_frame_topology_version(long long version);
+
+/**
+ * @brief Rows [first, last) of the model's record, in the layout of
+ * write_energy_force_data_to_csv(), preceded by the header when
+ * @p withHeader. The dynamics driver appends to EnergyForce.csv with this
+ * as it goes, so a run that is killed leaves the rows it had reached.
+ */
+void write_energy_force_rows(std::ostream &out, const Model &model, std::size_t first, std::size_t last,
+                             bool withHeader);
+/** @} */

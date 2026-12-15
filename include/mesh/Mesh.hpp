@@ -42,6 +42,7 @@
 #include "cuda/Device_mesh_layout.hpp"
 #include "energy_force/Patch_rows_flat.hpp"
 #include "mesh/Irregular_patch_rows.hpp"
+#include "mesh/Limit_surface_point.hpp"
 #include "mesh/Vertex.hpp"
 #include "energy_force/Energy.hpp"
 #include "energy_force/Force.hpp"
@@ -94,11 +95,56 @@ struct EdgeFlipDelta
     double regularization = 0.0;   ///< Change in summed regularization energy.
     double areaConstraint = 0.0;   ///< Change in the global area-constraint energy.
     double volumeConstraint = 0.0; ///< Change in the global volume-constraint energy.
+    /// Change in the scaffolding bond energy of the points bound to the
+    /// flip's patch; zero unless Param::scaffoldingBindingSite = surface.
+    double scaffolding = 0.0;
     double area = 0.0;             ///< Change in total membrane area.
     double volume = 0.0;           ///< Change in total enclosed volume.
     /// Under meshWallType = hard: the flip would break a wall. `energy` is
     /// then +infinity, so Metropolis rejects it without a special case.
     bool wallViolated = false;
+};
+
+/**
+ * @brief Where on the membrane one scaffolding point is bonded, under
+ * Param::scaffoldingBindingSite = surface.
+ *
+ * The point of the Loop limit surface at barycentric coordinates `bary` on
+ * the corners of `face` (in the order of Face::adjacentVertices), and that
+ * point written out on the control points it depends on:
+ * x = sum_k weight[k] * vertices[control[k]].coord. The weights are a
+ * function of (face, bary) and of the connectivity around the face, not of
+ * any coordinate, so they are computed when the point is (re-)bound and
+ * after an edge flip, and reused by every force evaluation in between.
+ */
+struct ScaffoldSurfaceBinding
+{
+    int face = -1; ///< -1: not bound (an inactive point).
+    double bary[3] = {0.0, 0.0, 0.0};
+    /// The vertices bary[] refers to: the face's corners when it was set. A
+    /// face can come back from a trial flip as the same triangle listed from
+    /// another corner, so the coordinates are keyed by vertex, not position.
+    int corner[3] = {-1, -1, -1};
+    int nControl = 0;
+    int control[slimed::kMaxControlPoints];
+    double weight[slimed::kMaxControlPoints];
+    /// The two tangents of the surface at the point, on the same control
+    /// points: along the face's corner 0 -> 1 and corner 0 -> 2. Their cross
+    /// product is the normal the signed bond tests
+    /// (Param::scaffoldingBondSignedBy = normal).
+    double tangent1[slimed::kMaxControlPoints];
+    double tangent2[slimed::kMaxControlPoints];
+};
+
+/// What Mesh::scaffolding_prepare_flip() remembers about the points bound to
+/// a flip's patch: who they are, where on the surface they were, and their
+/// bindings as they stood, to put back after a trial.
+struct ScaffoldFlipCarry
+{
+    std::vector<int> points;
+    std::vector<ScaffoldSurfaceBinding> saved;
+    std::vector<std::array<double, 3>> position;
+    std::vector<int> savedVertex;
 };
 
 /**
@@ -524,7 +570,40 @@ public:
     Matrix forceTotalOnScaffolding; ///< Total force exerted on the scaffolding lattice
     Matrix scaffoldingMovementVector; ///< Vector representing the movement of scaffolding over the course of simulation
     std::vector<Matrix> forceOnScaffoldingPoints; ///< Per-point force used when propagating the scaffold
+    /**
+     * @brief One flag per scaffolding point: whether it is part of the run.
+     *
+     * Empty means every point is, which is what every run before the
+     * protein assembly had. The assembly (docs/protein_assembly.md) marks the
+     * monomers it has not added yet as 0: they ride along with the lattice
+     * but carry no harmonic bond (their correspondence index is -1), no
+     * lattice-bond energy and no force. Indexed like param.scaffoldingPoints.
+     */
+    std::vector<char> scaffoldingPointActive;
+    /// Whether scaffolding point i takes part in the energy (see scaffoldingPointActive).
+    bool scaffolding_point_active(int pointIndex) const
+    {
+        return scaffoldingPointActive.empty() ||
+               (pointIndex >= 0 && pointIndex < static_cast<int>(scaffoldingPointActive.size()) &&
+                scaffoldingPointActive[pointIndex] != 0);
+    }
     bool gagScaffoldingTopologyInitialized = false; ///< Whether Gag-specific reference geometry has been initialized
+    /**
+     * @brief Tell the Mesh the internal lattice energy of the lattice as it
+     * stands, so that calculate_gag_scaffolding_internal_energy() returns it
+     * without computing anything until the lattice changes.
+     *
+     * For a caller that has that energy from a cheaper evaluation of the
+     * same function: the protein assembly's closed-form kernel
+     * (Param::proteinAssemblyLatticeEnergy = kernel). See
+     * latticeEnergyMemo.
+     */
+    void set_gag_scaffolding_internal_energy(double energy) const;
+    /// Forget the remembered lattice energy. Whoever rebuilds the lattice's
+    /// reference geometry (gagSubunits' local vectors, gagInteractions)
+    /// calls this; a change of the positions, rotations, activity or
+    /// stiffnesses is noticed without it.
+    void invalidate_gag_scaffolding_internal_energy() const;
     std::vector<GagBond> gagBonds; ///< Gag-specific COM bond list
     std::vector<GagAngle> gagAngles; ///< Gag-specific COM angle list
     std::vector<GagTorsion> gagTorsions; ///< Gag-specific COM torsion list
@@ -1969,7 +2048,232 @@ public:
      * overlapping between the scaffold and membrane.
      * @note If the verbose flag is set, the function prints out information about each vertex's force due to the scaffold-membrane bond.
      */
-    double calculate_scaffolding_energy_force(bool doLocalSearch);
+    double calculate_scaffolding_energy_force(bool doLocalSearch, bool addToVertexTotal = true);
+
+    /**
+     * @brief Re-evaluate the harmonic bond on the current scaffolding points
+     * without a full force evaluation.
+     *
+     * Zeroes every vertex's forceHarmonicBond slot, evaluates the bond
+     * (and the lattice energy, when one is on) on the points as they are
+     * now, and zeroes the slot again on every vertex the dynamics does not
+     * integrate, which is what the boundary handling of the full evaluation
+     * does to it. forceTotal is left alone, so the mean force the run logs
+     * is still that of the last full evaluation. The protein assembly calls
+     * this after it has moved the proteins, so the next Brownian step pulls
+     * on the membrane from where they are rather than from where they were.
+     * @return the scaffolding energy, as calculate_scaffolding_energy_force().
+     */
+    double refresh_scaffolding_bond_forces();
+
+    /// @name The scaffolding bond to a point of the limit surface
+    /// (Param::scaffoldingBindingSite = surface; Scaffolding_surface_binding.cpp)
+    /// @{
+
+    /// One binding per scaffolding point, indexed like param.scaffoldingPoints.
+    std::vector<ScaffoldSurfaceBinding> scaffoldingSurfaceBindings;
+    /// scaffolding_sheet_orientation(), once found (0: not yet).
+    mutable int scaffoldingSheetOrientation = 0;
+
+    /// Whether the scaffolding points are bonded to surface points.
+    bool scaffolding_binds_surface() const { return param.scaffoldingBindingSite == "surface"; }
+
+    /// Whether a face carries a limit surface a point can be bound to.
+    bool face_carries_limit_surface(int iFace) const;
+
+    /**
+     * @brief The limit surface of face @p iFace at barycentric @p bary, as
+     * weights on its oneRingVertices, with the derivatives along the face's
+     * corner 0 -> 1 and corner 0 -> 2 directions.
+     * @return false when the face carries no patch.
+     */
+    bool limit_surface_weights(int iFace, const double bary[3], slimed::LimitPointWeights &out) const;
+
+    /// Put a binding at barycentric @p bary of face @p iFace, in the order
+    /// of the face's corners as they are now (weights not filled).
+    void place_surface_binding(ScaffoldSurfaceBinding &binding, int iFace, const double bary[3]) const;
+
+    /// Fill control[] and weight[] of a binding from its face and bary,
+    /// re-reading bary in the face's current corner order.
+    /// @return false (and face = -1) when the face carries no patch, or is
+    /// no longer the triangle the binding was placed on.
+    bool fill_surface_binding(ScaffoldSurfaceBinding &binding) const;
+
+    /// The bonded surface point of a binding, from the current coordinates.
+    void surface_binding_position(const ScaffoldSurfaceBinding &binding, double position[3]) const;
+
+    /**
+     * @brief The point of face @p iFace's patch closest to @p target, by a
+     * Gauss-Newton projection confined to the triangle, started at @p bary
+     * and returned there.
+     * @return the squared distance, or infinity when the face has no patch.
+     */
+    double closest_point_on_face(int iFace, const double target[3], double bary[3]) const;
+
+    /**
+     * @brief Walk from (startFace, bary) to the surface point closest to
+     * @p target: project on the face, cross the edge or corner the
+     * projection is pinned to whenever the face beyond it is closer, repeat.
+     * @return the squared distance; the face and bary in @p binding (not its
+     * weights: fill_surface_binding()).
+     */
+    double walk_to_closest_surface_point(const double target[3], int startFace, const double startBary[3],
+                                         ScaffoldSurfaceBinding &binding) const;
+
+    /**
+     * @brief The surface point closest to @p target over the whole mesh: the
+     * faces around the nearest control point that carries one, the flat
+     * triangle among them the target projects closest to, then the walk.
+     * Applies Param::scaffoldingBindingResolution and fills the weights.
+     * @return false when no face of the mesh carries a limit surface.
+     */
+    bool closest_surface_binding(const double target[3], ScaffoldSurfaceBinding &binding) const;
+
+    /// Move a binding to the node of the barycentric lattice of
+    /// Param::scaffoldingBindingResolution closest to @p target (no-op at 0).
+    void snap_binding_to_resolution(const double target[3], ScaffoldSurfaceBinding &binding) const;
+
+    /// set_scaffolding_vertices_correspondence() under surface binding: one
+    /// closest_surface_binding() per active point.
+    void set_scaffolding_surface_correspondence();
+
+    /**
+     * @brief The membrane point scaffolding point @p pointIndex is bonded
+     * to: its vertex, or its surface point.
+     * @return false when the point is not bonded.
+     */
+    bool scaffolding_bound_position(int pointIndex, double position[3]) const;
+
+    /// The unit normal of the limit surface at a binding, oriented to the
+    /// side of the sheet that faced +z (scaffolding_sheet_orientation()).
+    /// The flat triangle's normal where the surface's parametrisation is
+    /// singular (exactly on an extraordinary corner).
+    void surface_binding_normal(const ScaffoldSurfaceBinding &binding, double normal[3]) const;
+
+    /**
+     * @brief +1 when the faces of the mesh are wound counter-clockwise seen
+     * from +z, -1 when clockwise; found on the first call and kept, since
+     * neither a step nor a flip changes a winding.
+     * @throws std::runtime_error when the mesh is not a sheet facing z (the
+     * signed area of its faces along z is under half their area).
+     */
+    int scaffolding_sheet_orientation() const;
+
+    /**
+     * @brief Whether the signed rule counts this bond's distance negative:
+     * @p diff = membrane point - scaffolding point points to the far side.
+     * Always false for the plain bond. By Param::scaffoldingBondSignedBy:
+     * diff_z < 0, or diff . normal < 0 at @p binding.
+     * @throws std::runtime_error for "normal" without a surface binding.
+     */
+    bool scaffolding_bond_is_behind(const double diff[3], const ScaffoldSurfaceBinding *binding) const;
+
+    /**
+     * @brief Whether the bond to a control point (scaffoldingBindingSite =
+     * vertex) is the continuous one: the signed rule
+     * (Param::scaffoldingBondSigned) with Param::harmonicBondSideWidth > 0.
+     * The plain bond has no side to charge, and a width of 0 selects the
+     * legacy signed distance.
+     */
+    bool scaffolding_vertex_bond_is_continuous() const;
+
+    /**
+     * @brief The bond of a scaffolding point to a control point: its energy,
+     * and the force on the control point when @p forceOnVertex is given.
+     *
+     * The one definition of the vertex bond, for the force evaluation
+     * (calculate_scaffolding_energy_force()) and for everything that prices
+     * a bond without evaluating the mesh (scaffolding_bond_energy(), the
+     * protein assembly's trial energy and log). Three rules:
+     *  - plain (scaffoldingBondSigned = false): 0.5 k (|r| - l)^2;
+     *  - continuous (signed, harmonicBondSideWidth > 0): the same plus a
+     *    rounded wall in the depth below the point's plane;
+     *  - legacy (signed, harmonicBondSideWidth = 0): the signed distance,
+     *    -|r| below the plane, with its force reversed there.
+     */
+    double scaffolding_vertex_bond(const Matrix &point, const Matrix &vertexCoord,
+                                   Matrix *forceOnVertex = nullptr) const;
+
+    /**
+     * @brief Whether the bond to a surface point (scaffoldingBindingSite =
+     * surface) is the continuous one: the signed rule with
+     * Param::harmonicBondSideWidth > 0. The width only switches it: this
+     * bond's far-side charge has no length of its own.
+     */
+    bool scaffolding_surface_bond_is_continuous() const;
+
+    /**
+     * @brief The bond of a scaffolding point to a point of the limit
+     * surface: its energy, and when asked the force on the membrane point
+     * (@p forceOnMembranePoint, to be spread over the binding's control
+     * points by its weights) and the further force on each control point
+     * through the surface normal (@p forceOnControl, binding->nControl rows).
+     *
+     * The one definition of the surface bond, for the force evaluation and
+     * for everything that prices a bond alone. Three rules:
+     *  - plain (scaffoldingBondSigned = false): 0.5 k (|d| - l)^2;
+     *  - continuous (signed, harmonicBondSideWidth > 0): the same plus
+     *    2 k l u^2 / |d| for a depth u = -d . e > 0 behind the bonded point,
+     *    e the lab z axis or the surface normal
+     *    (Param::scaffoldingBondSignedBy). Equal to the signed distance's
+     *    energy on the near side and straight behind, C1 in between;
+     *  - legacy (signed, harmonicBondSideWidth = 0): the signed distance.
+     * @p forceOnControl is non-zero only for the continuous rule signed by
+     * the normal, on the far side, for a bond oblique to the normal.
+     */
+    double scaffolding_surface_bond(const Matrix &point, const double membranePoint[3],
+                                    const ScaffoldSurfaceBinding *binding,
+                                    double forceOnMembranePoint[3] = nullptr,
+                                    double (*forceOnControl)[3] = nullptr) const;
+
+    /// The bond energy of one point against a membrane point, by the rule of
+    /// Param::scaffoldingBondSigned; @p binding is the surface binding the
+    /// membrane point is, when it is one (scaffolding_surface_bond()).
+    /// Without one the membrane point is a control point and the energy is
+    /// scaffolding_vertex_bond()'s.
+    double scaffolding_bond_energy(const Matrix &point, const double membranePoint[3],
+                                   const ScaffoldSurfaceBinding *binding = nullptr) const;
+
+    /// The bond energy a scaffolding point at @p point would carry, bound
+    /// where the binding rule in force would bind it.
+    double scaffolding_bond_energy_at(const Matrix &point) const;
+
+    /**
+     * @brief Before a flip of an edge whose patch is @p patch (sorted):
+     * the points bound to those faces, their bindings and surface positions.
+     * Empty unless surface binding is on.
+     */
+    ScaffoldFlipCarry scaffolding_prepare_flip(const std::vector<int> &patch) const;
+
+    /**
+     * @brief After the flip: carry the bindings onto the new triangulation.
+     *
+     * A point bound to one of the two retriangulated faces is put at the
+     * point of the two new triangles closest to where it was on the surface,
+     * which is as near as "the same material point" comes when the surface
+     * itself has changed; with the foot point re-found every step
+     * (proteinAssemblyRebindInterval = 1) it is then walked to the point
+     * closest to its monomer, which is what the bond energy is a function
+     * of. A point bound to another face of the patch keeps its face and
+     * barycentric coordinates; only its weights are rebuilt, because that
+     * face's control net is not the one it was.
+     */
+    void scaffolding_carry_after_flip(const ScaffoldFlipCarry &carry, int face0, int face1);
+
+    /// Put the bindings of a trial flip back as scaffolding_prepare_flip() found them.
+    void scaffolding_restore_after_flip(const ScaffoldFlipCarry &carry);
+
+    /// The summed bond energy of the listed scaffolding points.
+    double scaffolding_bond_energy_of_points(const std::vector<int> &points) const;
+
+    /**
+     * @brief The surface-bond half of calculate_scaffolding_energy_force():
+     * the bond energy of every bound point, w_k F summed into the
+     * forceHarmonicBond slot (and forceTotal, on request) of its control
+     * points, and the reactions into forceOnScaffoldingPoints.
+     */
+    double scaffolding_surface_bond_energy_force(bool addToVertexTotal);
+    /// @}
 
     /**
      * @brief Initializes the Gag-specific reference geometry from the selected complex file.
@@ -1992,6 +2296,39 @@ public:
     double calculate_gag_scaffolding_internal_energy() const;
 
     /**
+     * @brief The last internal lattice energy and the state it belongs to.
+     *
+     * A dynamics step asks for the lattice energy of one and the same
+     * lattice more than once (the full evaluation, then the bond-force
+     * refresh after the lattice has moved, whose state is the next full
+     * evaluation's), and each evaluation walks every interaction through
+     * string-keyed lookups and Matrix temporaries: 13 force evaluations'
+     * worth, a quarter of a step at a few hundred subunits
+     * (docs/integrator_options.md). The energy is a function of the
+     * subunits' positions, rotations and activity, the stiffnesses and
+     * the reference geometry; the key holds all but the last bit for bit
+     * (the reference geometry is covered by a counter,
+     * invalidate_gag_scaffolding_internal_energy(), and a sum over the
+     * interactions' reference values), so a remembered energy is returned
+     * only for a state that is the same to the last bit, and is then the
+     * number a new evaluation would give.
+     */
+    struct LatticeEnergyMemo
+    {
+        bool known = false;
+        double energy = 0.0;
+        long long topologyVersion = 0;
+        long long evaluations = 0; ///< times the energy was computed, not remembered
+        std::vector<double> key;
+        std::vector<double> scratch;
+    };
+    mutable LatticeEnergyMemo latticeEnergyMemo;
+    /// The state the internal lattice energy depends on, as numbers; false
+    /// (and nothing is remembered) for a lattice whose points and
+    /// rotations are not 3 x 1 and 3 x 3.
+    bool gag_scaffolding_energy_key(std::vector<double> &key) const;
+
+    /**
      * @brief Calculates the internal Gag scaffold energy for an arbitrary set of COM positions.
      *
      * @param scaffoldingPoints The scaffold COM positions to evaluate.
@@ -2008,6 +2345,25 @@ public:
      */
     double calculate_gag_scaffolding_internal_energy(const std::vector<Matrix> &scaffoldingPoints,
                                                      const std::vector<GagSubunit> &subunits) const;
+
+    /**
+     * @brief The energy of one lattice interaction, given the two COMs and
+     * the two subunit frames it joins.
+     *
+     * The body of calculate_gag_scaffolding_internal_energy()'s loop, so
+     * that a caller can difference the energy of the interactions touching
+     * one subunit without evaluating the whole lattice: the protein
+     * assembly's relaxation step does this for its forces and torques.
+     * accumulate adds the terms onto total in the loop's own order; the
+     * value form returns them.
+     */
+    void gag_accumulate_interaction_energy(const GagInteraction &interaction,
+                                           const Matrix &com1, const Matrix &com2,
+                                           const GagSubunit &subunit1, const GagSubunit &subunit2,
+                                           double &total) const;
+    double gag_interaction_energy(const GagInteraction &interaction,
+                                  const Matrix &com1, const Matrix &com2,
+                                  const GagSubunit &subunit1, const GagSubunit &subunit2) const;
 
     /**
      * @brief Computes per-point Gag scaffold forces using finite differences on the internal energy.

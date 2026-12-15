@@ -1,4 +1,5 @@
 #include "test_model_coverage.hpp"
+#include "test_one_thread.hpp"
 
 namespace
 {
@@ -699,6 +700,10 @@ TEST(ModelCoverageLineSearchTest, SimpleSearchUphillRetriesAlongTheForce)
 
 TEST(ModelCoverageLineSearchTest, SimpleSearchAtAStationaryPointGivesUpWithMinusOne)
 {
+    // The energy here is zero to rounding (1e-27). With several threads the
+    // order of the sum moves it by as much from one evaluation to the next,
+    // and the search then takes that for a step that lowers the energy.
+    const slimed_test::OneThread one;
     Param param;
     configure_free_sheet(param);
     Mesh mesh(param);

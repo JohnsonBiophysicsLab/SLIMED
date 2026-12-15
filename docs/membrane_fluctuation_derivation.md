@@ -78,11 +78,17 @@ $$
 r_{-\mathbf q} = r_{\mathbf q}, \qquad \theta_{-\mathbf q} = -\theta_{\mathbf q}.
 $$
 
+![A single mode: the phasor r_q e^{iθ_q}, the plane wave in the box with its crest lines at q·r = −θ_q, and the profile along q̂. Sweeping θ_q slides the wave; sweeping r_q scales it with the crests fixed.](figures/plane_wave_mode.gif)
+
 The modes at $\mathbf q$ and $-\mathbf q$ are the same standing wave
 $2 r_{\mathbf q}\cos(\mathbf q\cdot\mathbf r + \theta_{\mathbf q})$ seen twice, so
 the independent variables are one $(r_{\mathbf q},\theta_{\mathbf q})$ pair per
 $\pm\mathbf q$ pair. Let $\mathcal H$ denote any half of reciprocal space holding
 one member of each pair; $\mathbf q=0$ is a rigid translation and is dropped.
+
+![The series on a real frame (`pure_a`): the 127 ±q pairs of one membrane snapshot added back in order of increasing |q|. Left: the pair being added, 2 r_q cos(q·r + θ_q), on its own colour scale with its amplitude. Middle: the running sum. Right: the frame itself. The q-plane panel marks which modes are in, and the strip is a cut through all three. The partial sum is exact on the lattice points once every pair is in.](figures/fourier_sum_of_modes.gif)
+
+![The same frame resampled onto a square Monge grid with the Loop-surface resampler (`membrane_resample`, grid kind `square`: 14 × 16 points at 5.00 × 4.87 nm, square to the rounding the box allows). A bare `fft2` is now the transform and the folded wavevectors fill a square zone, drawn solid; the hexagonal zone of the triangular vertex lattice is dotted for comparison. The bins inside are the same 2π(n_x/L_x, n_y/L_y); only the sampling lattice, and with it the zone, changed.](figures/fourier_sum_of_modes_square.gif)
 
 ### Diagonalising the energy
 
@@ -247,6 +253,9 @@ $$
   condition, and (1) does not apply to it yet.
 
 ### What (1) says
+
+![Equation (1) read off a real trajectory (`pure_a`: 100 nm periodic box, frozen mesh, lFace 5, no tension). Left: the limit surface, side view. Middle: |h_q|² of the current frame and its running average in the q plane. Right: the same on a log-log plot of |q|; the per-frame values scatter by a factor of several (r_q² is exponentially distributed) while the running average settles onto k_BT/(Aκq⁴) with no fit parameter.](figures/spectrum_from_trajectory.gif)
+
 
 * **No tension:** $\langle r_{\mathbf q}^2\rangle = k_BT/(A\kappa q^4)$, a straight
   line of slope $-4$ on a log–log plot whose intercept fixes $\kappa$.

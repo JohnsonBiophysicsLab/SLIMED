@@ -157,6 +157,9 @@ struct BondedVertex
         param.sideY = 30.0;
         param.lFace = 5.0;
         param.isEnergyHarmonicBondIncluded = true;
+        // The bond to a control point: harmonicBondSideWidth is a setting of
+        // that bond, and the default site is the limit surface.
+        param.scaffoldingBindingSite = "vertex";
         param.springConst = 50.0;
         param.lbond = 9.0;
         param.harmonicBondSideWidth = sideWidth;
@@ -239,6 +242,41 @@ TEST(MinimizerGradientTest, DeepUnderItsPointTheBondChargesWhatTheSignedDistance
     BondedVertex smooth(1.0);
     const double offset[3] = {0.0, 0.0, -4.0};
     EXPECT_NEAR(smooth.energy_at(offset), legacy.energy_at(offset) - 50.0 * 9.0 * 1.0, 1e-9);
+}
+
+/// The plain bond (scaffoldingBondSigned = false) has no side: the side width charges it nothing.
+TEST(MinimizerGradientTest, ThePlainBondIsNotChargedForItsSide)
+{
+    BondedVertex bonded(1.0);
+    bonded.mesh.param.scaffoldingBondSigned = false;
+    EXPECT_FALSE(bonded.mesh.scaffolding_vertex_bond_is_continuous());
+    for (const double depth : {0.5, 4.0, 12.0})
+    {
+        const double above[3] = {3.0, 0.0, depth};
+        const double below[3] = {3.0, 0.0, -depth};
+        const double r = std::sqrt(9.0 + depth * depth);
+        EXPECT_NEAR(bonded.energy_at(below), 0.5 * 50.0 * (r - 9.0) * (r - 9.0), 1e-9) << "depth " << depth;
+        EXPECT_NEAR(bonded.energy_at(below), bonded.energy_at(above), 1e-9) << "depth " << depth;
+    }
+}
+
+/// A bond priced without evaluating the mesh is the bond the evaluation charges, wall included.
+TEST(MinimizerGradientTest, TheBondPricedAloneIsTheBondTheEvaluationCharges)
+{
+    for (const double width : {0.0, 1.0})
+    {
+        BondedVertex bonded(width);
+        for (const double z : {2.0, -0.4, -4.0})
+        {
+            const double offset[3] = {3.0, 1.0, z};
+            const double evaluated = bonded.energy_at(offset);
+            const Matrix &coord = bonded.mesh.vertices[bonded.vertex].coord;
+            const double membranePoint[3] = {coord(0, 0), coord(1, 0), coord(2, 0)};
+            EXPECT_NEAR(bonded.mesh.scaffolding_bond_energy(bonded.mesh.param.scaffoldingPoints[0], membranePoint),
+                        evaluated, 1e-9 * (1.0 + evaluated))
+                << "width " << width << ", z " << z;
+        }
+    }
 }
 
 /// The bond force is minus the gradient of the bond energy, in and out of the wall.

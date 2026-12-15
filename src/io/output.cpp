@@ -2,6 +2,7 @@
 #include "Dynamics.hpp"
 #include <cstdio>
 #include <iomanip>
+#include <stdexcept>
 
 using namespace std;
 
@@ -116,25 +117,34 @@ std::string energy_force_csv_header(bool regularizationInTotals)
  *
  * @param model The model that cotains a mesh whose vertex data should be written to a CSV file.
  */
+void write_energy_force_rows(std::ostream &out, const Model &model, std::size_t first, std::size_t last,
+                             bool withHeader)
+{
+    if (withHeader)
+    {
+        out << energy_force_csv_header(model.mesh.regularizationInTotals) << '\n';
+    }
+    for (std::size_t j = first; j < last; j++)
+    {
+        out << model.record.energyVec[j].energyCurvature << ", "
+            << model.record.energyVec[j].energyArea << ", "
+            << model.record.energyVec[j].energyRegularization << ", "
+            << model.record.energyVec[j].energyHarmonicBond << ", "
+            << model.record.energyVec[j].energyGagScaffolding << ", "
+            << model.record.energyVec[j].energyIdealizedProteinLattice << ", "
+            << model.record.energyVec[j].energyTotal << ", "
+            << model.record.meanForce[j] << '\n';
+    }
+}
+
 void write_energy_force_data_to_csv(const Model &model)
 {
     // Output Energy and meanforce
     std::string ENERGY_FORCE_FILENAME = "EnergyForce.csv";
     ofstream outfileEF(ENERGY_FORCE_FILENAME);
-    for (int j = 0; j <= model.iteration; j++)
+    if (model.iteration >= 0)
     {
-        if (j == 0)
-        {
-            outfileEF << energy_force_csv_header(model.mesh.regularizationInTotals) << '\n';
-        }
-        outfileEF << model.record.energyVec[j].energyCurvature << ", "
-                  << model.record.energyVec[j].energyArea << ", "
-                  << model.record.energyVec[j].energyRegularization << ", "
-                  << model.record.energyVec[j].energyHarmonicBond << ", "
-                  << model.record.energyVec[j].energyGagScaffolding << ", "
-                  << model.record.energyVec[j].energyIdealizedProteinLattice << ", "
-                  << model.record.energyVec[j].energyTotal << ", "
-                  << model.record.meanForce[j] << '\n';
+        write_energy_force_rows(outfileEF, model, 0, static_cast<std::size_t>(model.iteration) + 1, true);
     }
     outfileEF.close();
 }
@@ -708,6 +718,56 @@ void dynamics_output_local_frame(DynamicMesh &mesh, const DynamicModel &model,
         return;
     }
     write_local_frame(mesh, model);
+}
+
+void dynamics_flush_output_files()
+{
+    if (trajectoryMeshPointCsv.is_open())
+    {
+        trajectoryMeshPointCsv.flush();
+    }
+    if (trajectorySurfacePointCsv.is_open())
+    {
+        trajectorySurfacePointCsv.flush();
+    }
+    if (localFaceEnergyCsv.is_open())
+    {
+        localFaceEnergyCsv.flush();
+    }
+    if (localVertexForceCsv.is_open())
+    {
+        localVertexForceCsv.flush();
+    }
+}
+
+void dynamics_resume_output_files(const std::string &filename, bool localOutput)
+{
+    auto reopen = [](std::ofstream &stream, const std::string &path) {
+        stream.close();
+        stream.clear();
+        stream.open(path, std::ios::app);
+        if (!stream.is_open())
+        {
+            throw std::runtime_error("[dynamics_resume_output_files] could not open " + path + " for appending.");
+        }
+    };
+    reopen(trajectorySurfacePointCsv, "surfacepoint" + filename + ".csv");
+    reopen(trajectoryMeshPointCsv, "meshpoint" + filename + ".csv");
+    if (localOutput)
+    {
+        reopen(localFaceEnergyCsv, "faceenergy" + filename + ".csv");
+        reopen(localVertexForceCsv, "vertexforce" + filename + ".csv");
+    }
+}
+
+long long dynamics_last_face_frame_topology_version()
+{
+    return lastFaceFrameTopologyVersion;
+}
+
+void dynamics_set_last_face_frame_topology_version(long long version)
+{
+    lastFaceFrameTopologyVersion = version;
 }
 
 void dynamics_output_trajectory_files(DynamicMesh &mesh, const std::string &filename)

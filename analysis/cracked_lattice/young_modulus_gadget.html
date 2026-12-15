@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Young's modulus of a spring network</title>
+<meta name="claude:search" content="An interactive WebGL model of a 156-node protein lattice treated as a network of springs. Impose a dilation, a pure shear or a uniaxial pull, switch relaxation of the inner nodes on and off, move the measured region, and read the area modulus, shear modulus, Young's modulus and Poisson ratio that result. A third view bends the flat network back onto its spherical cap. Elastic homogenisation demo, lattice mechanics explorer.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;600&display=swap">
+<style>
+:root {
+  /* layout: one screen, a WebGL stage on the left and an instrument panel of controls and readouts on the right */
+  --bg: #F7F6F2; --panel: #FFFEFB; --ink: #16202E; --muted: #5B6675; --rule: #DDD9CE;
+  --pos: #D9661F; --neg: #1F6FB2; --bond: #A9A69B; --arrow: #0E8A6A; --accent: #1F6FB2; --fill: #E9EEF3;
+  --display: 'Space Grotesk', 'Helvetica Neue', Arial, sans-serif;
+  --body: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111925; --panel: #18222F; --ink: #EEF1F5; --muted: #9AA7B8; --rule: #2B394B;
+    --pos: #F0914A; --neg: #5AA9E6; --bond: #5F6B7B; --arrow: #3CCFA4; --accent: #7DB8EA; --fill: #1F2C3C;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111925; --panel: #18222F; --ink: #EEF1F5; --muted: #9AA7B8; --rule: #2B394B;
+  --pos: #F0914A; --neg: #5AA9E6; --bond: #5F6B7B; --arrow: #3CCFA4; --accent: #7DB8EA; --fill: #1F2C3C;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.45; }
+.app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 32px; padding: 18px 24px 14px; border-bottom: 1px solid var(--rule); }
+.titles { flex: 1 1 320px; min-width: 0; }
+h1 { font-family: var(--display); font-weight: 600; font-size: 24px; line-height: 1.15; margin: 0; text-wrap: balance; }
+.sub { margin: 4px 0 0; color: var(--muted); max-width: 68ch; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.tabs button { font: 600 14px var(--body); color: var(--muted); background: none; border: 1px solid transparent; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--ink); background: var(--panel); border-color: var(--rule); }
+.tabs button:hover { color: var(--ink); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 410px; min-height: 0; }
+.stage { position: relative; min-height: 0; min-width: 0; }
+#gl { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#gl:active { cursor: grabbing; }
+.hud { position: absolute; left: 20px; bottom: 16px; right: 20px; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; pointer-events: none; }
+.legend { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.ramp { display: flex; align-items: center; gap: 8px; }
+.ramp i { display: block; width: 150px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--neg), var(--bond), var(--pos)); }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.key::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--k, var(--ink)); }
+.key.arrowkey::before { width: 14px; height: 3px; border-radius: 1px; vertical-align: middle; }
+.views { display: flex; gap: 6px; pointer-events: auto; align-items: center; }
+.views span { font-size: 12px; color: var(--muted); margin-right: 6px; }
+.panel { border-left: 1px solid var(--rule); background: var(--panel); overflow-y: auto; padding: 18px 20px 28px; display: flex; flex-direction: column; gap: 18px; min-height: 0; }
+.group { display: flex; flex-direction: column; gap: 8px; }
+.group > h2 { font: 600 12px var(--body); letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); margin: 0; }
+.seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
+.seg button { flex: 1; font: 600 13px var(--body); padding: 8px 6px; background: none; color: var(--muted); border: 0; border-left: 1px solid var(--rule); cursor: pointer; }
+.seg button:first-child { border-left: 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.btn { font: 600 13px var(--body); padding: 7px 12px; border-radius: 8px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+.btn:hover, .seg button:hover { border-color: var(--muted); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hint { margin: 0; color: var(--muted); font-size: 13.5px; }
+.slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: baseline; }
+.slider label { font-weight: 600; font-size: 13.5px; }
+.slider output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13.5px; }
+.slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 4px 0 0; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.check input { accent-color: var(--accent); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 4px; border-bottom: 1px solid var(--rule); font-size: 14px; }
+th { font: 600 12px var(--body); color: var(--muted); letter-spacing: 0.04em; }
+th:first-child, td:first-child { text-align: left; }
+td:first-child { color: var(--muted); }
+tr.on td { color: var(--ink); font-weight: 600; }
+tr.on td:first-child { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; }
+td.sel { color: var(--ink); }
+.formula { font-family: 'Times New Roman', Times, serif; font-style: italic; font-size: 17px; }
+.formula b { font-style: normal; font-weight: 400; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.stat { border: 1px solid var(--rule); border-radius: 10px; padding: 10px 12px; }
+.stat b { display: block; font: 600 22px var(--display); font-variant-numeric: tabular-nums; }
+.stat span { font-size: 12.5px; color: var(--muted); }
+#plot { width: 100%; height: 210px; display: block; }
+.nogl { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--muted); }
+[hidden] { display: none !important; }
+@media (max-width: 900px) {
+  html, body { height: auto; }
+  .app { height: auto; display: block; }
+  main { display: block; }
+  .stage { height: 78vw; min-height: 320px; max-height: 560px; }
+  .panel { border-left: 0; border-top: 1px solid var(--rule); overflow: visible; }
+  header { padding: 16px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="titles">
+    <h1>Young's modulus of a spring network</h1>
+    <p class="sub">Every bond of the lattice is a spring of constant k. Strain the network, let its inner nodes relax, and the stored energy gives the moduli of the elastic sheet that would behave the same way.</p>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-exp" data-tab="exp" aria-selected="true">Two experiments</button>
+    <button role="tab" id="tab-uni" data-tab="uni" aria-selected="false">Uniaxial pull</button>
+    <button role="tab" id="tab-cap" data-tab="cap" aria-selected="false">Lay the cap flat</button>
+  </nav>
+</header>
+<main>
+  <section class="stage">
+    <canvas id="gl" aria-label="The spring network drawn in three dimensions; bonds are coloured by how much they are stretched or compressed"></canvas>
+    <div class="nogl" id="nogl">WebGL is not available in this browser, so the network cannot be drawn. The numbers in the panel are still computed.</div>
+    <div class="hud">
+      <div class="legend">
+        <div class="ramp"><span>compressed</span><i></i><span>stretched</span><span id="ramp-range"></span></div>
+        <div class="keys" id="keys"></div>
+      </div>
+      <div class="views"><span>Drag to turn, scroll to zoom</span><button class="btn" id="view-top">Top view</button><button class="btn" id="view-tilt">Tilted</button></div>
+    </div>
+  </section>
+  <aside class="panel">
+    <div class="group" id="g-net">
+      <h2>Network</h2>
+      <div class="seg" id="net"><button data-v="real" aria-pressed="true">156-subunit lattice</button><button data-v="regular" aria-pressed="false">Regular triangular</button></div>
+    </div>
+
+    <div class="group" id="g-mode">
+      <h2>Imposed strain</h2>
+      <div class="seg" id="mode"><button data-v="dil" aria-pressed="false">Dilation</button><button data-v="sh" aria-pressed="true">Pure shear</button><button data-v="sh45" aria-pressed="false">Shear at 45°</button></div>
+      <p class="hint" id="mode-hint"></p>
+    </div>
+
+    <div class="group" id="g-uni">
+      <h2>Pull along x</h2>
+      <div class="slider"><label for="r">Transverse strain, as a share of the pull</label><output id="r-out"></output><input type="range" id="r" min="-1" max="1" step="0.01" value="0"></div>
+      <div><button class="btn" id="release">Let y relax to the energy minimum</button></div>
+      <canvas id="plot" aria-label="Energy against transverse strain: the area term, the shape term, their sum, and the energy of the network itself"></canvas>
+      <p class="hint" id="uni-now"></p>
+      <p class="hint">Area wants y to shrink as much as x grows; shape wants y to grow with x. The minimum of the sum sits at minus the Poisson ratio, and its height is ½ Y.</p>
+    </div>
+
+    <div class="group" id="g-cap">
+      <h2>Curvature of the cap</h2>
+      <div class="slider"><label for="flat">From the cap to the plane</label><output id="flat-out"></output><input type="range" id="flat" min="0" max="1" step="0.005" value="0.55"></div>
+      <p class="hint">Each node is carried by the geodesic chart onto a sphere of the chosen curvature, without relaxing. Radial distances stay true, so the stretch gathers around the rim. The plane at the end of the slider is then declared stress-free: every rest length is reset to its flat value before the strain experiments.</p>
+    </div>
+
+    <div class="group" id="g-common">
+      <h2>How it is measured</h2>
+      <div class="seg" id="relax"><button data-v="0" aria-pressed="false">Affine, nothing relaxed</button><button data-v="1" aria-pressed="true">Inner nodes relaxed</button></div>
+      <div class="slider"><label for="eps">Strain drawn</label><output id="eps-out"></output><input type="range" id="eps" min="0" max="0.25" step="0.005" value="0.12"></div>
+      <div class="slider"><label for="frac">Inner region, share of rim radius</label><output id="frac-out"></output><input type="range" id="frac" min="0.5" max="0.85" step="0.01" value="0.72"></div>
+      <label class="check" for="arrows"><input type="checkbox" id="arrows" checked> Show forces or shifts on the inner nodes</label>
+      <p class="hint" id="count-hint"></p>
+    </div>
+
+    <div class="group" id="g-moduli">
+      <h2>Moduli per spring constant</h2>
+      <table id="moduli"></table>
+      <p class="hint"><span class="formula">Y = 4 K<sub><b>2D</b></sub> μ / (K<sub><b>2D</b></sub> + μ)</span> &nbsp; and &nbsp; <span class="formula">ν = (K<sub><b>2D</b></sub> − μ) / (K<sub><b>2D</b></sub> + μ)</span>. The strain drawn only scales the picture: the moduli are the linear response.</p>
+    </div>
+
+    <div class="group" id="g-unires">
+      <h2>Young's modulus, three ways</h2>
+      <table id="unires"></table>
+      <p class="hint">The direct pulls free both the transverse strain and the shear, so they do not assume isotropy. Their spread around the formula is the anisotropy of this network.</p>
+    </div>
+
+    <div class="group" id="g-capres">
+      <h2>What flattening does to the bonds</h2>
+      <div class="stats" id="capres"></div>
+    </div>
+  </aside>
+</main>
+</div>
+<script>
+(() => {
+'use strict';
+const DATA = {"R":50.0,"Q":[[27.207,-3.23],[2.571,-4.015],[-16.209,27.891],[-22.285,-7.138],[-22.413,19.884],[-9.698,14.306],[19.021,12.387],[2.791,-32.045],[-1.809,-19.138],[-16.662,9.809],[-29.065,-14.181],[18.195,-20.605],[-32.303,1.819],[7.959,-17.293],[28.936,13.685],[-8.554,-14.055],[-16.263,22.77],[-21.731,8.644],[-24.966,-11.513],[0.864,-13.386],[-12.299,19.499],[-23.09,-2.115],[-2.98,21.547],[9.635,30.634],[-5.862,31.662],[-3.302,5.077],[-9.065,-30.932],[6.144,-22.177],[-9.959,0.752],[23.342,-21.962],[29.572,-12.258],[10.082,15.723],[18.781,20.107],[-14.4,14.452],[-20.921,24.59],[4.451,31.832],[-14.523,-23.937],[13.066,-5.936],[-5.673,26.991],[-8.08,-3.892],[-17.747,18.118],[-2.968,-32.062],[-19.369,-11.192],[0.814,13.469],[-7.115,10.421],[22.957,1.277],[-13.451,4.361],[21.245,-9.501],[-1.417,-1.685],[-14.662,-9.816],[13.893,-28.942],[-13.103,-14.458],[31.225,-7.003],[0.824,18.367],[4.64,10.774],[-17.877,-5.26],[-3.78,-5.681],[-4.524,-23.062],[-22.442,-16.065],[-0.394,-27.669],[17.542,-1.407],[12.416,-1.392],[1.147,-23.089],[18.385,-13.709],[23.178,22.121],[14.803,23.4],[14.527,28.609],[1.07,2.369],[31.957,-1.575],[-30.992,-9.273],[11.372,20.203],[-2.58,10.075],[21.576,7.527],[9.147,10.955],[14.837,-17.187],[9.793,25.347],[6.038,5.787],[-29.585,13.052],[-7.225,18.314],[1.338,7.202],[9.615,-9.333],[6.497,20.95],[-11.766,25.355],[-27.132,-6.354],[-13.996,-29.065],[-23.041,-22.648],[31.761,3.871],[-26.837,18.01],[-17.512,-15.933],[-12.778,-5.289],[-7.88,22.822],[5.776,-12.995],[-14.411,-0.807],[-11.971,9.228],[5.183,0.091],[-18.915,0.144],[19.146,-25.732],[11.258,6.836],[3.005,-17.931],[4.738,-27.253],[11.443,-13.871],[-26.451,8.975],[2.009,23.098],[15.468,16.798],[-18.155,5.067],[27.562,1.763],[-27.727,3.984],[24.593,11.647],[26.858,-17.449],[-27.789,-1.12],[-0.707,32.163],[-5.504,-27.734],[-18.597,-20.592],[26.124,-8.068],[17.852,-6.289],[26.335,6.627],[14.315,3.055],[-8.234,5.543],[-23.059,3.394],[13.901,12.143],[26.422,18.091],[-26.406,-18.647],[-3.799,-15.02],[-7.775,-19.117],[4.981,27.028],[18.952,3.49],[21.712,-17.09],[4.924,-8.244],[-12.74,-19.433],[-11.011,30.29],[-32.126,-3.837],[-9.646,-24.826],[-3.654,15.45],[30.724,8.946],[19.195,25.679],[8.486,-30.994],[-0.634,27.255],[9.292,2.142],[24.59,-12.981],[-4.697,-10.328],[-9.415,-9.036],[14.992,-10.52],[0.111,-8.643],[16.34,7.91],[-19.709,13.629],[14.538,-24.03],[5.32,16.047],[11.26,-20.67],[21.989,16.168],[-18.905,-26.173],[22.31,-3.901],[-24.328,13.917],[9.68,-25.886],[-5.277,0.714],[8.061,-4.007],[-31.445,7.589]],"edges":[[0,45],[0,52],[0,68],[0,105],[0,113],[0,150],[1,48],[1,56],[1,67],[1,94],[1,127],[1,142],[1,154],[2,16],[2,34],[2,82],[2,129],[3,18],[3,21],[3,42],[3,55],[3,83],[4,34],[4,40],[4,87],[4,144],[4,151],[5,20],[5,33],[5,44],[5,78],[5,93],[5,132],[6,72],[6,103],[6,107],[6,119],[6,143],[6,148],[7,41],[7,59],[7,99],[7,135],[8,19],[8,57],[8,62],[8,98],[8,122],[8,123],[9,17],[9,33],[9,46],[9,93],[9,104],[9,144],[10,18],[10,58],[10,69],[10,121],[11,29],[11,74],[11,96],[11,126],[11,145],[12,106],[12,109],[12,130],[12,155],[13,27],[13,91],[13,98],[13,100],[13,147],[14,107],[14,120],[14,133],[15,51],[15,122],[15,123],[15,128],[15,139],[15,140],[16,20],[16,34],[16,40],[16,82],[17,101],[17,104],[17,118],[17,144],[17,151],[18,42],[18,58],[18,69],[18,83],[19,91],[19,98],[19,122],[19,127],[19,139],[19,142],[20,33],[20,40],[20,78],[20,82],[20,90],[21,55],[21,83],[21,95],[21,109],[21,118],[22,38],[22,53],[22,78],[22,90],[22,102],[22,132],[22,136],[23,35],[23,66],[23,75],[23,124],[24,38],[24,110],[24,129],[24,136],[25,44],[25,67],[25,71],[25,79],[25,117],[25,153],[26,41],[26,84],[26,111],[26,131],[27,62],[27,98],[27,99],[27,147],[27,152],[28,39],[28,46],[28,89],[28,92],[28,117],[28,153],[29,96],[29,108],[29,126],[30,52],[30,108],[30,113],[30,138],[31,70],[31,73],[31,81],[31,103],[31,119],[31,146],[32,64],[32,65],[32,103],[32,134],[32,148],[33,40],[33,93],[33,144],[34,40],[34,87],[35,110],[35,124],[35,136],[36,84],[36,112],[36,128],[36,131],[36,149],[37,60],[37,61],[37,80],[37,114],[37,141],[37,154],[38,82],[38,90],[38,129],[38,136],[39,56],[39,89],[39,140],[39,153],[40,144],[41,59],[41,111],[42,49],[42,55],[42,58],[42,88],[43,53],[43,54],[43,71],[43,79],[43,132],[43,146],[44,71],[44,93],[44,117],[44,132],[45,60],[45,72],[45,105],[45,115],[45,125],[45,150],[46,92],[46,93],[46,95],[46,104],[46,117],[47,63],[47,113],[47,114],[47,138],[47,141],[47,150],[48,56],[48,67],[48,153],[49,51],[49,55],[49,88],[49,89],[49,140],[50,96],[50,135],[50,145],[50,152],[51,88],[51,128],[51,140],[52,68],[52,113],[53,81],[53,102],[53,132],[53,146],[54,73],[54,76],[54,79],[54,146],[55,89],[55,92],[55,95],[56,139],[56,140],[56,142],[56,153],[57,59],[57,62],[57,111],[57,123],[57,131],[58,85],[58,88],[58,112],[58,121],[59,62],[59,99],[59,111],[60,61],[60,114],[60,116],[60,125],[60,150],[61,116],[61,137],[61,154],[62,98],[62,99],[63,74],[63,126],[63,138],[63,141],[64,120],[64,134],[64,148],[65,66],[65,70],[65,75],[65,103],[65,134],[66,75],[66,134],[67,76],[67,79],[67,94],[67,153],[68,86],[68,105],[69,83],[69,130],[70,75],[70,81],[70,103],[71,79],[71,132],[72,107],[72,115],[72,125],[72,143],[73,76],[73,97],[73,119],[73,146],[74,100],[74,126],[74,141],[74,145],[74,147],[75,81],[75,124],[76,79],[76,94],[76,97],[76,137],[77,87],[77,101],[77,151],[77,155],[78,90],[78,132],[80,91],[80,100],[80,127],[80,141],[80,154],[81,102],[81,124],[81,146],[82,90],[82,129],[83,109],[83,130],[84,131],[84,149],[85,112],[85,121],[85,149],[86,105],[86,115],[86,133],[87,151],[88,112],[88,128],[89,92],[89,140],[91,98],[91,100],[91,127],[92,95],[93,117],[94,137],[94,154],[95,104],[95,118],[96,145],[97,116],[97,119],[97,137],[97,143],[99,135],[99,152],[100,141],[100,147],[101,106],[101,118],[101,151],[101,155],[102,124],[102,136],[103,119],[103,148],[104,118],[105,115],[106,109],[106,118],[106,155],[107,115],[107,120],[107,133],[107,148],[108,126],[108,138],[109,118],[109,130],[110,136],[111,131],[112,128],[112,149],[113,138],[113,150],[114,141],[114,150],[115,133],[116,125],[116,137],[116,143],[117,153],[119,143],[120,148],[122,123],[122,139],[123,128],[123,131],[124,136],[125,143],[126,138],[127,142],[127,154],[128,131],[135,152],[137,154],[139,140],[139,142],[144,151],[145,147],[145,152],[147,152]],"T":[[75,23,124],[72,6,143],[58,112,88],[112,58,85],[56,39,140],[99,7,135],[93,117,44],[145,11,74],[147,145,74],[106,155,12],[93,5,33],[5,93,44],[5,20,33],[20,5,78],[16,20,82],[134,66,65],[75,66,23],[66,75,65],[75,70,65],[2,34,16],[129,2,82],[2,16,82],[23,35,124],[149,112,85],[111,26,41],[39,89,140],[55,89,92],[89,28,92],[28,89,39],[139,56,140],[63,141,74],[141,63,47],[80,141,37],[56,1,48],[28,153,117],[153,28,39],[153,56,48],[56,153,39],[63,138,47],[138,113,47],[113,138,30],[50,96,145],[11,96,29],[96,11,145],[100,147,74],[100,80,91],[141,100,74],[80,100,141],[152,50,145],[147,152,145],[152,147,27],[50,152,135],[152,99,135],[99,152,27],[40,144,33],[20,40,33],[40,20,16],[34,40,16],[144,151,17],[77,151,87],[20,90,82],[90,20,78],[76,54,79],[71,132,44],[132,5,44],[5,132,78],[115,86,133],[45,115,72],[64,148,120],[107,6,72],[115,107,72],[107,148,6],[14,107,133],[107,115,133],[107,14,120],[148,107,120],[58,121,85],[10,121,58],[18,10,58],[10,18,69],[19,98,91],[19,139,122],[62,99,27],[98,62,27],[98,13,91],[13,100,91],[100,13,147],[147,13,27],[13,98,27],[112,128,88],[26,131,84],[131,26,111],[128,131,123],[130,109,12],[109,106,12],[95,55,92],[95,21,55],[93,46,117],[46,28,117],[28,46,92],[46,95,92],[95,46,104],[89,49,140],[49,89,55],[61,154,37],[154,80,37],[1,154,94],[125,45,72],[125,72,143],[116,125,143],[141,114,37],[114,141,47],[137,76,94],[154,137,94],[137,154,61],[137,61,116],[67,153,48],[1,67,48],[67,1,94],[76,67,94],[67,76,79],[71,25,79],[25,67,79],[67,25,153],[153,25,117],[117,25,44],[25,71,44],[9,93,33],[144,9,33],[9,46,93],[46,9,104],[9,144,17],[104,9,17],[52,113,30],[0,52,68],[113,52,0],[126,138,63],[126,11,29],[126,63,74],[11,126,74],[101,151,77],[151,101,17],[101,77,155],[106,101,155],[40,4,144],[4,151,144],[151,4,87],[4,34,87],[4,40,34],[43,132,71],[132,43,53],[43,71,79],[54,43,79],[53,43,146],[43,54,146],[136,102,124],[35,136,124],[136,35,110],[24,136,110],[81,70,75],[81,75,124],[102,81,124],[31,81,146],[81,31,70],[81,53,146],[81,102,53],[115,105,86],[105,115,45],[105,45,0],[105,0,68],[86,105,68],[148,103,6],[31,103,70],[70,103,65],[42,58,88],[42,18,58],[49,42,88],[42,49,55],[18,83,69],[109,83,21],[83,130,69],[83,109,130],[127,19,91],[80,127,91],[154,127,80],[127,154,1],[59,111,41],[7,59,41],[99,59,7],[62,59,99],[57,131,111],[131,57,123],[59,57,111],[57,59,62],[15,128,123],[15,123,122],[139,15,122],[15,139,140],[131,36,84],[36,131,128],[36,149,84],[149,36,112],[36,128,112],[118,95,104],[118,104,17],[95,118,21],[101,118,17],[118,101,106],[109,118,106],[118,109,21],[125,60,45],[61,60,116],[60,125,116],[60,61,37],[114,60,37],[97,137,116],[137,97,76],[97,116,143],[108,126,29],[126,108,138],[138,108,30],[136,22,102],[102,22,53],[22,90,78],[132,22,78],[22,132,53],[119,103,31],[119,97,143],[6,119,143],[103,119,6],[32,148,64],[32,103,148],[103,32,65],[32,134,65],[32,64,134],[3,42,55],[42,3,18],[3,83,18],[21,3,55],[83,3,21],[127,142,19],[139,142,56],[19,142,139],[142,1,56],[142,127,1],[8,57,62],[8,62,98],[123,8,122],[57,8,123],[8,19,122],[19,8,98],[49,51,140],[51,15,140],[51,49,88],[128,51,88],[15,51,128],[45,150,0],[60,150,45],[150,60,114],[150,113,0],[113,150,47],[150,114,47],[22,38,90],[38,22,136],[38,136,24],[38,24,129],[38,129,82],[90,38,82],[73,119,31],[54,73,146],[73,31,146],[119,73,97],[73,54,76],[97,73,76]]};
+const $ = id => document.getElementById(id);
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ------------------------------------------------------------------ networks
+function finishNet(net) {
+  const Q = net.Q, edges = net.edges, n = Q.length / 2, m = edges.length / 2, N = 2 * n;
+  const t = new Float64Array(2 * m), len = new Float64Array(m), K = new Float64Array(N * N);
+  let lsum = 0, rmax = 0;
+  for (let i = 0; i < n; i++) rmax = Math.max(rmax, Math.hypot(Q[2 * i], Q[2 * i + 1]));
+  for (let b = 0; b < m; b++) {
+    const i = edges[2 * b], j = edges[2 * b + 1];
+    const dx = Q[2 * j] - Q[2 * i], dy = Q[2 * j + 1] - Q[2 * i + 1], L = Math.hypot(dx, dy);
+    len[b] = L; lsum += L; t[2 * b] = dx / L; t[2 * b + 1] = dy / L;
+    const tt = [dx / L, dy / L];
+    for (let p = 0; p < 2; p++) for (let q = 0; q < 2; q++) {
+      const k = tt[p] * tt[q];
+      K[(2 * i + p) * N + 2 * i + q] += k; K[(2 * j + p) * N + 2 * j + q] += k;
+      K[(2 * i + p) * N + 2 * j + q] -= k; K[(2 * j + p) * N + 2 * i + q] -= k;
+    }
+  }
+  return Object.assign(net, { n, m, t, len, K, rhoMax: rmax, lMean: lsum / m });
+}
+
+function realNet() {
+  const Q = new Float64Array(DATA.Q.flat()), edges = new Int32Array(DATA.edges.flat()), T = new Int32Array(DATA.T.flat());
+  return finishNet({ name: 'real', Q, edges, T });
+}
+
+function regularNet(spacing, radius) {
+  const key = (p, q) => p + ',' + q, index = new Map(), pts = [];
+  for (let p = -40; p <= 40; p++) for (let q = -40; q <= 40; q++) {
+    const x = spacing * (p + 0.5 * q), y = spacing * Math.sqrt(3) / 2 * q;
+    if (Math.hypot(x, y) <= radius) { index.set(key(p, q), pts.length / 2); pts.push(x, y); }
+  }
+  const tri = [], seen = new Set(), edges = [];
+  const add = (a, b, c) => {
+    if (a === undefined || b === undefined || c === undefined) return;
+    tri.push(a, b, c);
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const k = Math.min(u, v) * 100000 + Math.max(u, v);
+      if (!seen.has(k)) { seen.add(k); edges.push(Math.min(u, v), Math.max(u, v)); }
+    }
+  };
+  for (let p = -40; p <= 40; p++) for (let q = -40; q <= 40; q++) {
+    add(index.get(key(p, q)), index.get(key(p + 1, q)), index.get(key(p, q + 1)));
+    add(index.get(key(p + 1, q)), index.get(key(p + 1, q + 1)), index.get(key(p, q + 1)));
+  }
+  return finishNet({ name: 'regular', Q: new Float64Array(pts), edges: new Int32Array(edges), T: new Int32Array(tri) });
+}
+
+function luSolve(A, M, rhs) {            // Gaussian elimination with partial pivoting, several right-hand sides
+  for (let c = 0; c < M; c++) {
+    let piv = c, best = Math.abs(A[c * M + c]);
+    for (let r = c + 1; r < M; r++) { const v = Math.abs(A[r * M + c]); if (v > best) { best = v; piv = r; } }
+    if (piv !== c) {
+      for (let k = c; k < M; k++) { const tmp = A[c * M + k]; A[c * M + k] = A[piv * M + k]; A[piv * M + k] = tmp; }
+      for (const b of rhs) { const tmp = b[c]; b[c] = b[piv]; b[piv] = tmp; }
+    }
+    const d = A[c * M + c];
+    for (let r = c + 1; r < M; r++) {
+      const f = A[r * M + c] / d;
+      if (f === 0) continue;
+      for (let k = c; k < M; k++) A[r * M + k] -= f * A[c * M + k];
+      for (const b of rhs) b[r] -= f * b[c];
+    }
+  }
+  for (const b of rhs) for (let r = M - 1; r >= 0; r--) {
+    let s = b[r];
+    for (let k = r + 1; k < M; k++) s -= A[r * M + k] * b[k];
+    b[r] = s / A[r * M + r];
+  }
+}
+
+function inv3(C) {
+  const [a, b, c, d, e, f, g, h, i] = C;
+  const A = e * i - f * h, B = -(d * i - f * g), Cc = d * h - e * g, det = a * A + b * B + c * Cc;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+          Cc / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+}
+
+function moduliOf(C) {                  // C: w = 1/2 e.C.e for e = (exx, eyy, exy) in units of k
+  const K2 = (C[0] + 2 * C[1] + C[4]) / 4, mu = (C[0] - 2 * C[1] + C[4]) / 4, mu45 = C[8] / 4, S = inv3(C);
+  return { K2, mu, mu45, Y: 4 * K2 * mu / (K2 + mu), nu: (K2 - mu) / (K2 + mu), Yx: 1 / S[0], nux: -S[1] / S[0], Yy: 1 / S[4], nuy: -S[1] / S[4] };
+}
+
+// Three unit strains (exx, eyy, and exy = eyx) held on the outer nodes, inner nodes affine or relaxed.
+function solve(net, frac) {
+  const { n, m, Q, edges, T, K, t } = net, N = 2 * n;
+  const inner = new Uint8Array(n);
+  let ni = 0;
+  for (let i = 0; i < n; i++) if (Math.hypot(Q[2 * i], Q[2 * i + 1]) < frac * net.rhoMax) { inner[i] = 1; ni++; }
+  const share = new Map(), tris = [];
+  let area = 0;
+  for (let k = 0; k < T.length; k += 3) {
+    const a = T[k], b = T[k + 1], c = T[k + 2];
+    if (!(inner[a] && inner[b] && inner[c])) continue;
+    tris.push(a, b, c);
+    area += 0.5 * Math.abs((Q[2 * b] - Q[2 * a]) * (Q[2 * c + 1] - Q[2 * a + 1]) - (Q[2 * b + 1] - Q[2 * a + 1]) * (Q[2 * c] - Q[2 * a]));
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const key = Math.min(u, v) * n + Math.max(u, v);
+      share.set(key, (share.get(key) || 0) + 0.5);
+    }
+  }
+  const g = new Float64Array(m);
+  let full = 0, half = 0;
+  for (let b = 0; b < m; b++) {
+    const u = edges[2 * b], v = edges[2 * b + 1];
+    g[b] = share.get(Math.min(u, v) * n + Math.max(u, v)) || 0;
+    if (g[b] === 1) full++; else if (g[b] === 0.5) half++;
+  }
+  const Uaff = [new Float64Array(N), new Float64Array(N), new Float64Array(N)];
+  for (let i = 0; i < n; i++) {
+    const x = Q[2 * i], y = Q[2 * i + 1];
+    Uaff[0][2 * i] = x; Uaff[1][2 * i + 1] = y; Uaff[2][2 * i] = y; Uaff[2][2 * i + 1] = x;
+  }
+  const idx = [];
+  for (let i = 0; i < n; i++) if (inner[i]) idx.push(2 * i, 2 * i + 1);
+  const M = idx.length, A = new Float64Array(M * M);
+  for (let r = 0; r < M; r++) for (let c = 0; c < M; c++) A[r * M + c] = K[idx[r] * N + idx[c]];
+  const rhs = [0, 1, 2].map(k => {
+    const b = new Float64Array(M);
+    for (let r = 0; r < M; r++) {
+      let s = 0;
+      const row = idx[r] * N;
+      for (let col = 0; col < N; col++) if (!inner[col >> 1]) s += K[row + col] * Uaff[k][col];
+      b[r] = -s;
+    }
+    return b;
+  });
+  const Fres = [0, 1, 2].map(k => {
+    const f = new Float64Array(N);
+    for (let r = 0; r < M; r++) {
+      let s = 0;
+      const row = idx[r] * N;
+      for (let col = 0; col < N; col++) s += K[row + col] * Uaff[k][col];
+      f[idx[r]] = -s;
+    }
+    return f;
+  });
+  if (M) luSolve(A, M, rhs);
+  const Urel = Uaff.map((u, k) => { const v = u.slice(); for (let r = 0; r < M; r++) v[idx[r]] = rhs[k][r]; return v; });
+  const stretch = U => {
+    const d = new Float64Array(m);
+    for (let b = 0; b < m; b++) {
+      const i = edges[2 * b], j = edges[2 * b + 1];
+      d[b] = (U[2 * j] - U[2 * i]) * t[2 * b] + (U[2 * j + 1] - U[2 * i + 1]) * t[2 * b + 1];
+    }
+    return d;
+  };
+  const dA = Uaff.map(stretch), dR = Urel.map(stretch);
+  const quad = d => {
+    const C = new Array(9).fill(0);
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) {
+      let s = 0;
+      for (let e = 0; e < m; e++) s += g[e] * d[a][e] * d[b][e];
+      C[3 * a + b] = s / area;
+    }
+    return C;
+  };
+  const CA = quad(dA), CR = quad(dR);
+  return { frac, inner, ni, tris: new Int32Array(tris), ntri: tris.length / 3, area, g, full, half, Uaff, Urel, Fres, dA, dR, CA, CR,
+           modA: moduliOf(CA), modR: moduliOf(CR) };
+}
+
+function sphereMap(x, y, c, out, o) {   // geodesic polar chart point -> sphere of curvature c through the origin
+  const rho = Math.hypot(x, y), cr = c * rho;
+  let s = 1, z = -0.5 * c * rho * rho;
+  if (cr > 1e-9) { s = Math.sin(cr) / cr; z = (Math.cos(cr) - 1) / c; }
+  out[o] = s * x; out[o + 1] = s * y; out[o + 2] = z;
+}
+
+// ------------------------------------------------------------------ state
+const nets = { real: realNet() };
+nets.regular = regularNet(5.2, nets.real.rhoMax);
+const C0 = 1 / DATA.R;
+const capRest = (() => {                 // rest lengths on the cap, and the strain scale of the flat state
+  const net = nets.real, P = new Float64Array(3 * net.n), l0 = new Float64Array(net.m);
+  for (let i = 0; i < net.n; i++) sphereMap(net.Q[2 * i], net.Q[2 * i + 1], C0, P, 3 * i);
+  let scale = 0;
+  for (let b = 0; b < net.m; b++) {
+    const i = net.edges[2 * b], j = net.edges[2 * b + 1];
+    l0[b] = Math.hypot(P[3 * j] - P[3 * i], P[3 * j + 1] - P[3 * i + 1], P[3 * j + 2] - P[3 * i + 2]);
+    scale = Math.max(scale, Math.abs(net.len[b] - l0[b]) / l0[b]);
+  }
+  return { l0, scale };
+})();
+
+const state = { tab: 'exp', net: 'real', mode: 'sh', relax: 1, blend: 1, eps: 0.12, frac: 0.72, r: 0, rShown: 0, flat: 0.55, arrows: true,
+                yaw: 0, pitch: 0, zoom: 1, yawT: 0, pitchT: 0 };
+let sol = solve(nets.real, state.frac);
+const net = () => state.tab === 'cap' ? nets.real : nets[state.net];
+const fmt = (v, d = 4) => v.toFixed(d).replace('-', '−');
+
+function coeff() {                       // the imposed strain, per unit of the strain drawn
+  if (state.tab === 'uni') return [1, state.rShown, 0];
+  return state.mode === 'dil' ? [1, 1, 0] : state.mode === 'sh' ? [1, -1, 0] : [0, 0, 1];
+}
+
+// ------------------------------------------------------------------ WebGL
+const canvas = $('gl');
+const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+let progLine, progPoint, progTri, bufLine, bufPoint, bufTri, theme = {};
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+
+function initGL() {
+  progLine = program(`
+    attribute vec3 aA; attribute vec3 aB; attribute vec2 aCorner; attribute vec4 aColor; attribute float aWidth;
+    uniform mat4 uMVP; uniform vec2 uView; varying vec4 vColor; varying float vSide; varying float vHalf;
+    void main() {
+      vec4 ca = uMVP * vec4(aA, 1.0); vec4 cb = uMVP * vec4(aB, 1.0);
+      vec2 d = cb.xy / cb.w * uView - ca.xy / ca.w * uView;
+      float L = length(d); vec2 dir = L > 1e-5 ? d / L : vec2(1.0, 0.0);
+      vec4 c = mix(ca, cb, aCorner.x);
+      c.xy += vec2(-dir.y, dir.x) * aCorner.y * (aWidth * 0.5 + 1.0) / uView * c.w;
+      gl_Position = c; vColor = aColor; vHalf = aWidth * 0.5; vSide = aCorner.y * (aWidth * 0.5 + 1.0);
+    }`, `
+    precision mediump float; varying vec4 vColor; varying float vSide; varying float vHalf;
+    void main() { gl_FragColor = vec4(vColor.rgb, vColor.a * (1.0 - smoothstep(vHalf - 0.5, vHalf + 0.5, abs(vSide)))); }`);
+  progPoint = program(`
+    attribute vec3 aPos; attribute float aSize; attribute vec4 aColor; uniform mat4 uMVP; varying vec4 vColor;
+    void main() { gl_Position = uMVP * vec4(aPos, 1.0); gl_PointSize = aSize; vColor = aColor; }`, `
+    precision mediump float; varying vec4 vColor; uniform vec3 uRing;
+    void main() {
+      float r = length(gl_PointCoord * 2.0 - 1.0);
+      if (r > 1.0) discard;
+      vec3 col = mix(vColor.rgb, uRing, smoothstep(0.66, 0.76, r));
+      gl_FragColor = vec4(col, vColor.a * (1.0 - smoothstep(0.9, 1.0, r)));
+    }`);
+  progTri = program(`
+    attribute vec3 aPos; attribute vec4 aColor; uniform mat4 uMVP; varying vec4 vColor;
+    void main() { gl_Position = uMVP * vec4(aPos, 1.0); vColor = aColor; }`, `
+    precision mediump float; varying vec4 vColor; void main() { gl_FragColor = vColor; }`);
+  bufLine = gl.createBuffer(); bufPoint = gl.createBuffer(); bufTri = gl.createBuffer();
+  gl.enable(gl.BLEND);
+  gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.disable(gl.DEPTH_TEST);
+}
+
+function hex(v) {
+  const s = v.trim().replace('#', '');
+  return [parseInt(s.slice(0, 2), 16) / 255, parseInt(s.slice(2, 4), 16) / 255, parseInt(s.slice(4, 6), 16) / 255];
+}
+function readTheme() {
+  const cs = getComputedStyle(document.documentElement);
+  for (const k of ['bg', 'ink', 'muted', 'rule', 'pos', 'neg', 'bond', 'arrow', 'accent', 'panel', 'fill']) {
+    theme[k] = hex(cs.getPropertyValue('--' + k));
+    theme[k + 'Css'] = cs.getPropertyValue('--' + k).trim();
+  }
+}
+const mix3 = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+function strainColor(v) {
+  const f = Math.pow(Math.min(1, Math.abs(v)), 0.75);
+  return mix3(theme.bond, v > 0 ? theme.pos : theme.neg, f);
+}
+
+function mvp(aspect, radius) {
+  const fov = 30 * Math.PI / 180, f = 1 / Math.tan(fov / 2);
+  const D = radius * f / Math.min(1, aspect) * 1.08 / state.zoom, near = D * 0.05, far = D * 4;
+  const th = state.yaw, ph = state.pitch;
+  const b = [Math.sin(ph) * Math.sin(th), -Math.sin(ph) * Math.cos(th), Math.cos(ph)];
+  const r = [Math.cos(th), Math.sin(th), 0];
+  const u = [-Math.cos(ph) * Math.sin(th), Math.cos(ph) * Math.cos(th), Math.sin(ph)];
+  const tz = state.tab === 'cap' ? state.capZ : 0;
+  const eye = [D * b[0], D * b[1], D * b[2] + tz];
+  const dot = a => -(a[0] * eye[0] + a[1] * eye[1] + a[2] * eye[2]);
+  const V = [r[0], u[0], b[0], 0, r[1], u[1], b[1], 0, r[2], u[2], b[2], 0, dot(r), dot(u), dot(b), 1];
+  const P = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += P[k * 4 + rr] * V[c * 4 + k];
+    out[c * 4 + rr] = s;
+  }
+  return out;
+}
+
+const scene = { P: null, lines: [], points: [], tris: [], arrowNote: '', shiftScale: 0 };
+
+function pushLine(a, b, col, alpha, width) {
+  const L = scene.lines;
+  for (const [cx, cy] of [[0, -1], [1, -1], [1, 1], [0, -1], [1, 1], [0, 1]])
+    L.push(a[0], a[1], a[2], b[0], b[1], b[2], cx, cy, col[0], col[1], col[2], alpha, width);
+}
+
+function buildScene() {
+  const nt = net(), n = nt.n, m = nt.m, dpr = Math.min(2, window.devicePixelRatio || 1);
+  const P = new Float64Array(3 * n);
+  scene.lines = []; scene.points = []; scene.tris = [];
+  const val = new Float64Array(m), alpha = new Float64Array(m).fill(1);
+  if (state.tab === 'cap') {
+    const c = C0 * (1 - state.flat);
+    let zmin = 0;
+    for (let i = 0; i < n; i++) { sphereMap(nt.Q[2 * i], nt.Q[2 * i + 1], c, P, 3 * i); zmin = Math.min(zmin, P[3 * i + 2]); }
+    state.capZ = zmin / 2;
+    for (let b = 0; b < m; b++) {
+      const i = nt.edges[2 * b], j = nt.edges[2 * b + 1];
+      const L = Math.hypot(P[3 * j] - P[3 * i], P[3 * j + 1] - P[3 * i + 1], P[3 * j + 2] - P[3 * i + 2]);
+      val[b] = (L - capRest.l0[b]) / capRest.l0[b];
+    }
+    scene.capStrain = val.slice();
+    for (let b = 0; b < m; b++) val[b] /= capRest.scale;
+  } else {
+    const e = coeff(), s = state.blend, eps = state.eps;
+    for (let i = 0; i < 2 * n; i++) {
+      let u = 0;
+      for (let k = 0; k < 3; k++) u += e[k] * ((1 - s) * sol.Uaff[k][i] + s * sol.Urel[k][i]);
+      P[3 * (i >> 1) + (i & 1)] = nt.Q[i] + eps * u;
+    }
+    let vmax = 1e-9;
+    for (let b = 0; b < m; b++) {
+      let d = 0;
+      for (let k = 0; k < 3; k++) d += e[k] * ((1 - s) * sol.dA[k][b] + s * sol.dR[k][b]);
+      val[b] = d / nt.len[b];
+      vmax = Math.max(vmax, Math.abs(val[b]));
+      alpha[b] = sol.g[b] === 1 ? 1 : sol.g[b] === 0.5 ? 0.8 : 0.3;
+    }
+    const norm = Math.max(1, vmax);
+    for (let b = 0; b < m; b++) val[b] /= norm;
+    // shaded triangles of the measured region
+    for (let k = 0; k < sol.tris.length; k++) {
+      const i = sol.tris[k];
+      scene.tris.push(P[3 * i], P[3 * i + 1], 0, theme.fill[0], theme.fill[1], theme.fill[2], 1);
+    }
+    // outline of the region, carried by the affine strain
+    const R = sol.frac * nt.rhoMax, E = [[1 + eps * e[0], eps * e[2]], [eps * e[2], 1 + eps * e[1]]];
+    for (let k = 0; k < 96; k += 2) {
+      const a0 = k / 96 * 2 * Math.PI, a1 = (k + 1) / 96 * 2 * Math.PI;
+      const p = a => { const x = R * Math.cos(a), y = R * Math.sin(a); return [E[0][0] * x + E[0][1] * y, E[1][0] * x + E[1][1] * y, 0]; };
+      pushLine(p(a0), p(a1), theme.muted, 0.9, 1.2 * dpr);
+    }
+  }
+  for (let b = 0; b < m; b++) {
+    const i = nt.edges[2 * b], j = nt.edges[2 * b + 1];
+    pushLine([P[3 * i], P[3 * i + 1], P[3 * i + 2]], [P[3 * j], P[3 * j + 1], P[3 * j + 2]], strainColor(val[b]), alpha[b], 2.6 * dpr);
+  }
+  scene.arrowNote = '';
+  if (state.tab !== 'cap' && state.arrows) {
+    const e = coeff(), s = state.blend;
+    const field = (src, w) => {
+      const v = new Float64Array(2 * n);
+      let vmax = 0;
+      for (let i = 0; i < 2 * n; i++) for (let k = 0; k < 3; k++) v[i] += e[k] * src(k, i);
+      for (let i = 0; i < n; i++) vmax = Math.max(vmax, Math.hypot(v[2 * i], v[2 * i + 1]));
+      if (vmax < 1e-9 || w < 0.02) return 0;
+      const sc = 0.95 * nt.lMean / vmax, hl = 0.26 * nt.lMean, hw = 0.11 * nt.lMean;
+      for (let i = 0; i < n; i++) {
+        if (!sol.inner[i]) continue;
+        const dx = sc * v[2 * i], dy = sc * v[2 * i + 1], L = Math.hypot(dx, dy);
+        if (L < 0.16 * nt.lMean) continue;
+        const x0 = P[3 * i], y0 = P[3 * i + 1], ux = dx / L, uy = dy / L, x1 = x0 + dx, y1 = y0 + dy;
+        pushLine([x0, y0, 0], [x1 - ux * hl * 0.8, y1 - uy * hl * 0.8, 0], theme.arrow, w, 2.2 * dpr);
+        const bx = x1 - ux * hl, by = y1 - uy * hl;
+        for (const [px, py] of [[x1, y1], [bx - uy * hw, by + ux * hw], [bx + uy * hw, by - ux * hw]])
+          scene.tris.push(px, py, 0, theme.arrow[0], theme.arrow[1], theme.arrow[2], -w);
+      }
+      return sc;
+    };
+    field((k, i) => sol.Fres[k][i], 1 - s);
+    const sc = field((k, i) => sol.Urel[k][i] - sol.Uaff[k][i], s);
+    scene.arrowNote = s < 0.5 ? 'net force left on each inner node'
+      : (sc && state.eps > 0 ? 'shift of each inner node away from the affine position, drawn ' + Math.round(sc / state.eps) + ' times larger' : 'no shift: the affine state is already in balance');
+  }
+  for (let i = 0; i < n; i++) {
+    const held = state.tab !== 'cap' && !sol.inner[i];
+    const col = state.tab === 'cap' ? theme.ink : held ? theme.ink : theme.muted;
+    scene.points.push(P[3 * i], P[3 * i + 1], P[3 * i + 2], (held ? 11 : state.tab === 'cap' ? 8 : 7) * dpr, col[0], col[1], col[2], 1);
+  }
+  scene.P = P;
+}
+
+function draw() {
+  if (!gl) return;
+  const w = canvas.width, h = canvas.height, nt = net();
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(theme.bg[0], theme.bg[1], theme.bg[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  const M = mvp(w / h, nt.rhoMax * 1.38);
+  const attrib = (prog, name, size, stride, offset) => {
+    const loc = gl.getAttribLocation(prog, name);
+    if (loc < 0) return;
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride * 4, offset * 4);
+  };
+  const fills = [], heads = [];
+  for (let k = 0; k < scene.tris.length; k += 7) {
+    const a = scene.tris[k + 6], dst = a < 0 ? heads : fills;
+    dst.push(scene.tris[k], scene.tris[k + 1], scene.tris[k + 2], scene.tris[k + 3], scene.tris[k + 4], scene.tris[k + 5], Math.abs(a));
+  }
+  const drawTris = arr => {
+    if (!arr.length) return;
+    gl.useProgram(progTri);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufTri);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
+    gl.uniformMatrix4fv(gl.getUniformLocation(progTri, 'uMVP'), false, M);
+    attrib(progTri, 'aPos', 3, 7, 0); attrib(progTri, 'aColor', 4, 7, 3);
+    gl.drawArrays(gl.TRIANGLES, 0, arr.length / 7);
+  };
+  drawTris(fills);
+  gl.useProgram(progLine);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufLine);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(scene.lines), gl.DYNAMIC_DRAW);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progLine, 'uMVP'), false, M);
+  gl.uniform2f(gl.getUniformLocation(progLine, 'uView'), w / 2, h / 2);
+  attrib(progLine, 'aA', 3, 13, 0); attrib(progLine, 'aB', 3, 13, 3); attrib(progLine, 'aCorner', 2, 13, 6);
+  attrib(progLine, 'aColor', 4, 13, 8); attrib(progLine, 'aWidth', 1, 13, 12);
+  gl.drawArrays(gl.TRIANGLES, 0, scene.lines.length / 13);
+  drawTris(heads);
+  gl.useProgram(progPoint);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufPoint);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(scene.points), gl.DYNAMIC_DRAW);
+  gl.uniformMatrix4fv(gl.getUniformLocation(progPoint, 'uMVP'), false, M);
+  gl.uniform3f(gl.getUniformLocation(progPoint, 'uRing'), theme.bg[0], theme.bg[1], theme.bg[2]);
+  attrib(progPoint, 'aPos', 3, 8, 0); attrib(progPoint, 'aSize', 1, 8, 3); attrib(progPoint, 'aColor', 4, 8, 4);
+  gl.drawArrays(gl.POINTS, 0, scene.points.length / 8);
+}
+
+// ------------------------------------------------------------------ readouts
+function row(cells, on) { return '<tr' + (on ? ' class="on"' : '') + '>' + cells.map((c, k) => (k ? '<td' + (c.sel ? ' class="sel"' : '') + '>' : '<td>') + (c.t !== undefined ? c.t : c) + '</td>').join('') + '</tr>'; }
+
+function renderReadouts() {
+  const a = sol.modA, r = sol.modR, nt = net(), regular = state.net === 'regular' && state.tab !== 'cap';
+  const pick = k => [{ t: fmt(a[k]), sel: state.relax === 0 }, { t: fmt(r[k]), sel: state.relax === 1 }];
+  const exact = regular ? { K2: Math.sqrt(3) / 2, mu: Math.sqrt(3) / 4, mu45: Math.sqrt(3) / 4, Y: 2 / Math.sqrt(3), nu: 1 / 3 } : null;
+  const line = (label, k, on) => row([label, ...pick(k), ...(exact ? [fmt(exact[k])] : [])], on);
+  const exp = state.tab === 'exp';
+  $('moduli').innerHTML = '<tr><th></th><th>Affine</th><th>Relaxed</th>' + (exact ? '<th>Exact</th>' : '') + '</tr>'
+    + line('Area modulus K<sub>2D</sub>', 'K2', exp && state.mode === 'dil')
+    + line('Shear modulus μ', 'mu', exp && state.mode === 'sh')
+    + line('Shear modulus at 45°', 'mu45', exp && state.mode === 'sh45')
+    + line('Young\'s modulus Y', 'Y', false)
+    + line('Poisson ratio ν', 'nu', false);
+  $('count-hint').textContent = sol.ni + ' of ' + nt.n + ' nodes relax; the rest are held at the imposed strain. Energy is counted over ' + sol.ntri
+    + ' triangles of inner nodes (' + Math.round(sol.area) + ' nm²): ' + sol.full + ' bonds in full and ' + sol.half + ' outline bonds by half.';
+  const hints = {
+    dil: 'Every direction grows by the same strain, so only the area changes. The energy per area is 2 K₂D ε², which gives K₂D.',
+    sh: 'x grows and y shrinks by the same strain, so the area stays and only the shape changes. The energy per area is 2 μ ε², which gives μ.',
+    sh45: 'The same pure shear turned by 45°. An isotropic sheet would return the same μ; the gap between the two rows is a measure of anisotropy.',
+  };
+  $('mode-hint').textContent = hints[state.mode];
+  const m = state.relax ? r : a;
+  $('unires').innerHTML = '<tr><th></th><th>Y</th><th>ν</th></tr>'
+    + row(['Formula from K<sub>2D</sub> and μ', fmt(m.Y), fmt(m.nu)], true)
+    + row(['Direct pull along x', fmt(m.Yx), fmt(m.nux)], false)
+    + row(['Direct pull along y', fmt(m.Yy), fmt(m.nuy)], false);
+  $('eps-out').textContent = (state.eps * 100).toFixed(1) + ' %';
+  $('frac-out').textContent = state.frac.toFixed(2);
+  $('r-out').textContent = fmt(state.r, 2);
+  if (state.tab === 'cap' && scene.capStrain) {
+    const s = scene.capStrain;
+    let rms = 0, lo = 0, hi = 0, en = 0;
+    for (let b = 0; b < s.length; b++) { rms += s[b] * s[b]; lo = Math.min(lo, s[b]); hi = Math.max(hi, s[b]); en += 0.5 * (s[b] * capRest.l0[b]) ** 2; }
+    rms = Math.sqrt(rms / s.length);
+    const c = C0 * (1 - state.flat);
+    $('flat-out').textContent = state.flat >= 1 ? 'flat' : 'radius ' + (1 / c).toFixed(0) + ' nm';
+    $('capres').innerHTML = [[(100 * rms).toFixed(2) + ' %', 'root-mean-square bond strain'], [(100 * hi).toFixed(2) + ' %', 'largest stretch'],
+      [(100 * lo).toFixed(2).replace('-', '−') + ' %', 'largest compression'], [en.toFixed(1) + ' k nm²', 'spring energy before any relaxation']]
+      .map(([v, l]) => '<div class="stat"><b>' + v + '</b><span>' + l + '</span></div>').join('');
+    $('ramp-range').textContent = '(±' + (100 * capRest.scale).toFixed(1) + ' %)';
+  } else {
+    $('ramp-range').textContent = '';
+  }
+  const keys = [];
+  if (state.tab === 'cap') keys.push('<span class="key">node on a sphere of radius ' + DATA.R.toFixed(0) + ' nm at rest</span>');
+  else {
+    keys.push('<span class="key">held node</span>', '<span class="key" style="--k: var(--muted)">inner node</span>');
+    if (state.arrows && scene.arrowNote) keys.push('<span class="key arrowkey" style="--k: var(--arrow)">' + scene.arrowNote + '</span>');
+  }
+  $('keys').innerHTML = keys.join('');
+}
+
+function drawPlot() {
+  const cv = $('plot');
+  if (state.tab !== 'uni') return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+  if (!W) return;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const m = state.relax ? sol.modR : sol.modA, C = state.relax ? sol.CR : sol.CA;
+  const x0 = 34, x1 = W - 8, y0 = H - 26, y1 = 8, rmin = -1.15, rmax = 1.15;
+  const wArea = r => 0.5 * m.K2 * (1 + r) ** 2, wShape = r => 0.5 * m.mu * (1 - r) ** 2, wNet = r => 0.5 * (C[0] + 2 * C[1] * r + C[4] * r * r);
+  const ymax = Math.ceil(wNet(rmax) * 2.2) / 2;
+  const X = r => x0 + (r - rmin) / (rmax - rmin) * (x1 - x0), Y = w => y0 - w / ymax * (y0 - y1);
+  ctx.clearRect(0, 0, W, H);
+  ctx.font = '12px ' + getComputedStyle(document.body).fontFamily;
+  ctx.fillStyle = theme.mutedCss; ctx.strokeStyle = theme.ruleCss; ctx.lineWidth = 1;
+  for (let v = 0; v <= ymax + 1e-9; v += 0.5) {
+    ctx.beginPath(); ctx.moveTo(x0, Y(v)); ctx.lineTo(x1, Y(v)); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(v.toFixed(1), x0 - 6, Y(v));
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  for (const v of [-1, 0, 1]) ctx.fillText(v === -1 ? '−1' : String(v), X(v), y0 + 6);
+  const curve = (f, col, lw, dash) => {
+    ctx.beginPath(); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash || []);
+    for (let k = 0; k <= 120; k++) { const r = rmin + (rmax - rmin) * k / 120, y = Math.max(y1 - 20, Y(f(r))); k ? ctx.lineTo(X(r), y) : ctx.moveTo(X(r), y); }
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  ctx.save(); ctx.beginPath(); ctx.rect(x0, y1, x1 - x0, y0 - y1); ctx.clip();
+  curve(wArea, theme.negCss, 2); curve(wShape, theme.posCss, 2);
+  curve(r => wArea(r) + wShape(r), theme.inkCss, 2.5); curve(wNet, theme.arrowCss, 2, [5, 4]);
+  ctx.restore();
+  ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  ctx.fillStyle = theme.posCss; ctx.fillText('shape', X(-1.1), Math.max(y1 + 12, Y(wShape(-1.1)) - 22));
+  ctx.textAlign = 'right';
+  ctx.fillStyle = theme.negCss; ctx.fillText('area', X(1.1), Y(wArea(1.1)) + 28);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = theme.inkCss; ctx.fillText('sum', X(0.62), Y(wArea(0.62) + wShape(0.62)) - 8);
+  ctx.textAlign = 'center';
+  const rs = state.rShown;
+  ctx.strokeStyle = theme.mutedCss; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(-m.nux), y0); ctx.lineTo(X(-m.nux), Y(wNet(-m.nux))); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = theme.mutedCss; ctx.textBaseline = 'top'; ctx.fillText('−ν', X(-m.nux), y0 + 6);
+  ctx.beginPath(); ctx.arc(X(rs), Y(wNet(rs)), 6, 0, 2 * Math.PI); ctx.fillStyle = theme.arrowCss; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = theme.panelCss; ctx.stroke();
+  $('uni-now').textContent = 'Network energy per area at this transverse strain: ' + wNet(rs).toFixed(3) + ' k ε². At its minimum: ' + wNet(-m.nux).toFixed(3) + ' k ε². Dashed line: the network itself. Solid dark line: an isotropic sheet with the same two moduli.';
+}
+
+// ------------------------------------------------------------------ loop and controls
+let pending = false;
+function refresh() { if (!pending) { pending = true; requestAnimationFrame(frame); } }
+function frame() {
+  pending = false;
+  let moving = false;
+  const ease = (cur, target, rate) => Math.abs(target - cur) < 1e-3 || reduceMotion ? target : cur + (target - cur) * rate;
+  for (const [k, target, rate] of [['blend', state.relax, 0.16], ['rShown', state.r, 0.2], ['yaw', state.yawT, 0.18], ['pitch', state.pitchT, 0.18]]) {
+    const v = ease(state[k], target, rate);
+    if (v !== state[k]) { state[k] = v; moving = moving || v !== target; }
+  }
+  buildScene(); draw(); renderReadouts(); drawPlot();
+  if (moving) refresh();
+}
+
+function resolve() { sol = solve(net(), state.frac); refresh(); }
+
+function showTab() {
+  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.tab === state.tab);
+  const vis = { 'g-net': state.tab !== 'cap', 'g-mode': state.tab === 'exp', 'g-uni': state.tab === 'uni', 'g-cap': state.tab === 'cap',
+                'g-common': state.tab !== 'cap', 'g-moduli': state.tab === 'exp', 'g-unires': state.tab === 'uni', 'g-capres': state.tab === 'cap' };
+  for (const [id, on] of Object.entries(vis)) $(id).hidden = !on;
+  state.pitchT = state.tab === 'cap' ? 1.0 : 0; state.yawT = state.tab === 'cap' ? 0.5 : 0;
+  resolve();
+}
+
+function seg(id, key, parse, after) {
+  $(id).addEventListener('click', ev => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    state[key] = parse(b.dataset.v);
+    for (const o of $(id).querySelectorAll('button')) o.setAttribute('aria-pressed', o === b);
+    after();
+  });
+}
+
+document.querySelector('.tabs').addEventListener('click', ev => {
+  const b = ev.target.closest('button');
+  if (b) { state.tab = b.dataset.tab; showTab(); }
+});
+seg('net', 'net', v => v, resolve);
+seg('mode', 'mode', v => v, refresh);
+seg('relax', 'relax', v => +v, refresh);
+$('eps').addEventListener('input', ev => { state.eps = +ev.target.value; refresh(); });
+$('frac').addEventListener('input', ev => { state.frac = +ev.target.value; resolve(); });
+$('flat').addEventListener('input', ev => { state.flat = +ev.target.value; refresh(); });
+$('r').addEventListener('input', ev => { state.r = state.rShown = +ev.target.value; refresh(); });
+$('arrows').addEventListener('change', ev => { state.arrows = ev.target.checked; refresh(); });
+$('release').addEventListener('click', () => {
+  const m = state.relax ? sol.modR : sol.modA;
+  state.r = Math.max(-1, Math.min(1, -m.nux)); $('r').value = state.r; refresh();
+});
+$('view-top').addEventListener('click', () => { state.yawT = 0; state.pitchT = 0; state.zoom = 1; refresh(); });
+$('view-tilt').addEventListener('click', () => { state.yawT = 0.5; state.pitchT = 1.0; state.zoom = 1; refresh(); });
+
+let drag = null;
+canvas.addEventListener('pointerdown', ev => { drag = { x: ev.clientX, y: ev.clientY }; canvas.setPointerCapture(ev.pointerId); });
+canvas.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  state.yaw = state.yawT = state.yawT - (ev.clientX - drag.x) * 0.006;
+  state.pitch = state.pitchT = Math.max(0, Math.min(1.45, state.pitchT - (ev.clientY - drag.y) * 0.006));
+  drag = { x: ev.clientX, y: ev.clientY };
+  refresh();
+});
+canvas.addEventListener('pointerup', () => { drag = null; });
+canvas.addEventListener('pointercancel', () => { drag = null; });
+canvas.addEventListener('wheel', ev => { ev.preventDefault(); state.zoom = Math.max(0.5, Math.min(4, state.zoom * Math.exp(-ev.deltaY * 0.0015))); refresh(); }, { passive: false });
+
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), r = canvas.getBoundingClientRect();
+  const w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  refresh();
+}
+new ResizeObserver(resize).observe(canvas);
+const retheme = () => { readTheme(); refresh(); };
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
+new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+readTheme();
+if (gl) { try { initGL(); } catch (err) { $('nogl').style.display = 'flex'; $('nogl').textContent = 'The network could not be drawn: ' + err.message; } }
+else $('nogl').style.display = 'flex';
+showTab();
+resize();
+})();
+</script>
+</body>
+</html>

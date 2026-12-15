@@ -14,6 +14,7 @@
 #include <set>
 #include <limits>
 #include <cctype>
+#include <cstring>
 #include <gsl/gsl_eigen.h>
 
 using namespace std;
@@ -942,9 +943,15 @@ double Mesh::approximate_scaffolding_cap_radius(bool use_default){
  */
 double Mesh::get_squared_distance_sp_and_v(const Matrix &scaffoldingPoint, const Vertex &vertex)
 {
-    // get difference vector
-    Matrix diffVec = vertex.coord - scaffoldingPoint;
-    return std::pow(diffVec(0, 0), 2) + std::pow(diffVec(1, 0), 2) + std::pow(diffVec(2, 0), 2);
+    // The same three differences and squares as before, without the
+    // temporary Matrix: the protein assembly re-finds every assembled
+    // monomer's nearest vertex at every step, and the allocation of that
+    // temporary for each of the 10^5 pairs was more than half of a step on a
+    // 2000-face sheet (sample profile, 2026-11-03).
+    const double dx = vertex.coord(0, 0) - scaffoldingPoint(0, 0);
+    const double dy = vertex.coord(1, 0) - scaffoldingPoint(1, 0);
+    const double dz = vertex.coord(2, 0) - scaffoldingPoint(2, 0);
+    return std::pow(dx, 2) + std::pow(dy, 2) + std::pow(dz, 2);
 }
 
 /**
@@ -959,21 +966,57 @@ double Mesh::get_squared_distance_sp_and_v(const Matrix &scaffoldingPoint, const
  */
 void Mesh::set_scaffolding_vertices_correspondence()
 {
+    if (scaffolding_binds_surface())
+    {
+        // Bound to the closest point of the limit surface instead of the
+        // nearest control point: Scaffolding_surface_binding.cpp.
+        set_scaffolding_surface_correspondence();
+        return;
+    }
     // initialize
     vector<int> scaffoldingPoints_correspondingVertexIndex(param.scaffoldingPoints.size(), 0);
-    // loop over spline points and find closest vertices for each
-    for (int i = 0; i < param.scaffoldingPoints.size(); i++)
+    // The vertex coordinates, packed once: the protein assembly re-finds
+    // every assembled monomer's nearest vertex at every step, and reading
+    // each coordinate through Matrix::operator() (an out-of-line
+    // gsl_matrix_get) for the 10^5 pairs was a quarter of a serial step on a
+    // 2000-face sheet (sample profile, 2026-11-05). The distances are formed
+    // by the same expression as get_squared_distance_sp_and_v, in the same
+    // vertex order, so the vertex chosen is unchanged.
+    const int nVertices = static_cast<int>(vertices.size());
+    std::vector<double> packed(3 * static_cast<size_t>(nVertices));
+    for (int j = 0; j < nVertices; j++)
     {
+        packed[3 * j] = vertices[j].coord(0, 0);
+        packed[3 * j + 1] = vertices[j].coord(1, 0);
+        packed[3 * j + 2] = vertices[j].coord(2, 0);
+    }
+    const int nPoints = static_cast<int>(param.scaffoldingPoints.size());
+    // loop over spline points and find closest vertices for each
+    #pragma omp parallel for schedule(static) if (nPoints >= 32)
+    for (int i = 0; i < nPoints; i++)
+    {
+        if (!scaffolding_point_active(i))
+        {
+            // Not part of the run (yet): no vertex, no bond.
+            scaffoldingPoints_correspondingVertexIndex[i] = -1;
+            continue;
+        }
+        const double px = param.scaffoldingPoints[i](0, 0);
+        const double py = param.scaffoldingPoints[i](1, 0);
+        const double pz = param.scaffoldingPoints[i](2, 0);
         // initialize with the first vertex
-        double minDistance2 = get_squared_distance_sp_and_v(param.scaffoldingPoints[i], vertices[0]);
-        double newDistance2 = minDistance2;
+        double minDistance2 = std::numeric_limits<double>::infinity();
         int minDistanceVertexIndex = 0;
         // loop over vertices to search for min distance
-        for (int j = 1; j < vertices.size(); j++)
+        for (int j = 0; j < nVertices; j++)
         {
-            newDistance2 = get_squared_distance_sp_and_v(param.scaffoldingPoints[i], vertices[j]);
-            // overide min and index if new d < min
-            if (newDistance2 < minDistance2)
+            const double dx = packed[3 * j] - px;
+            const double dy = packed[3 * j + 1] - py;
+            const double dz = packed[3 * j + 2] - pz;
+            const double newDistance2 = std::pow(dx, 2) + std::pow(dy, 2) + std::pow(dz, 2);
+            // overide min and index if new d < min (the first vertex always
+            // enters; a NaN distance never does, as before)
+            if (j == 0 || newDistance2 < minDistance2)
             {
                 minDistance2 = newDistance2;
                 minDistanceVertexIndex = j;
@@ -988,7 +1031,8 @@ void Mesh::set_scaffolding_vertices_correspondence()
         {
             for (int j = 0; j < i; j++)
             {
-                if (scaffoldingPoints_correspondingVertexIndex[i] == scaffoldingPoints_correspondingVertexIndex[j])
+                if (scaffoldingPoints_correspondingVertexIndex[i] >= 0 &&
+                    scaffoldingPoints_correspondingVertexIndex[i] == scaffoldingPoints_correspondingVertexIndex[j])
                     std::cout << "Repeated Vertex Index: " << scaffoldingPoints_correspondingVertexIndex[i] << endl;
             }
         }
@@ -1003,6 +1047,20 @@ void Mesh::set_scaffolding_insertion_curvature()
 
     if (!param.isEnergyHarmonicBondIncluded)
     {
+        return;
+    }
+
+    if (scaffolding_binds_surface())
+    {
+        // The insertion sits where the point is bound: on its face.
+        for (const ScaffoldSurfaceBinding &binding : scaffoldingSurfaceBindings)
+        {
+            if (binding.face >= 0 && binding.face < static_cast<int>(faces.size()) &&
+                !faces[binding.face].isGhost)
+            {
+                faces[binding.face].spontCurvature = param.insertCurv;
+            }
+        }
         return;
     }
 
@@ -1046,6 +1104,92 @@ double getDistance(Matrix &scaffoldingPoint, Vertex &vertex)
         return distance;
 }
 
+bool Mesh::scaffolding_vertex_bond_is_continuous() const
+{
+    return param.scaffoldingBondSigned && param.harmonicBondSideWidth > 0.0;
+}
+
+double Mesh::scaffolding_vertex_bond(const Matrix &point, const Matrix &vertexCoord, Matrix *forceOnVertex) const
+{
+    const Matrix diffVec = vertexCoord - point;
+    if (scaffolding_vertex_bond_is_continuous())
+    {
+        // The bond, made continuous. The signed distance below charged a
+        // vertex under its point's plane 0.5 k (|r| + l)^2 instead of
+        // 0.5 k (|r| - l)^2: a jump of 2 k l |r| wherever a vertex beside
+        // its point crossed that plane, and a line search across it
+        // finds no step that lowers the energy. Here the bond is
+        // 0.5 k (|r| - l)^2 on both sides, and the side is charged by a
+        // wall of slope 2 k l in the depth u below the plane, rounded
+        // over the first harmonicBondSideWidth (a Huber function, so the
+        // energy is C1): E_side = 2 k l (u^2 / 2w) for u < w, and
+        // 2 k l (u - w/2) beyond. Straight under its point, deeper than
+        // w, a vertex is charged what the signed distance charged it,
+        // less the constant k l w.
+        const double k = param.springConst;
+        const double l = param.lbond;
+        const double w = param.harmonicBondSideWidth;
+        const double distance = diffVec.calculate_norm();
+        const double depth = -diffVec(2, 0);
+        double sideEnergy = 0.0;
+        double sideSlope = 0.0; // d E_side / d depth
+        if (depth > 0.0)
+        {
+            if (depth < w)
+            {
+                sideEnergy = 2.0 * k * l * depth * depth / (2.0 * w);
+                sideSlope = 2.0 * k * l * depth / w;
+            }
+            else
+            {
+                sideEnergy = 2.0 * k * l * (depth - w / 2.0);
+                sideSlope = 2.0 * k * l;
+            }
+        }
+        if (forceOnVertex != nullptr)
+        {
+            Matrix r_unit(3, 1);
+            get_unit_vector(diffVec, r_unit);
+            Matrix bondForce = -k * (distance - l) * r_unit;
+            // depth = p_z - x_z, so -dE_side/dx_z = +sideSlope: up, out of the wall
+            bondForce.set(2, 0, bondForce(2, 0) + sideSlope);
+            *forceOnVertex = bondForce;
+        }
+        return 0.5 * k * pow(distance - l, 2) + sideEnergy;
+    }
+
+    // The plain bond (scaffoldingBondSigned = false): the distance, whichever
+    // side the vertex is on. Or harmonicBondSideWidth = 0: the legacy signed
+    // distance of getDistance(), negative when the vertex is below its point.
+    double distance = diffVec.calculate_norm();
+    if (param.scaffoldingBondSigned && diffVec(2, 0) < 0.0)
+    {
+        distance = -distance;
+    }
+    if (forceOnVertex != nullptr)
+    {
+        // force = - k * (r - l) * normalize(vertexvec - splinepointvec)
+        Matrix r_unit(3, 1);
+        get_unit_vector(diffVec, r_unit);
+        // If distance < 0.0, this means that the scaffolding points are above the plane
+        // If using standard harmonic bonding equation, it would push the membrane further up
+        // However because we do not want any overlapping between the membrane and the scaffolding
+        // This is set to negative of original harmonic bond force in this case.
+        Matrix bondForce(3, 1, true);
+        if (distance > 0.0)
+        {
+            bondForce = -param.springConst * (distance - param.lbond) * r_unit;
+        }
+        else
+        {
+            bondForce = param.springConst * (distance - param.lbond) * r_unit;
+        }
+        *forceOnVertex = bondForce;
+    }
+    // energy = 0.5 * k * (r - l)^2
+    return 0.5 * param.springConst * pow(distance - param.lbond, 2);
+}
+
 /**
  *
  * @brief Calculates the energy and force due to the harmonic bond between scaffold points and membrane vertices.
@@ -1066,7 +1210,7 @@ double getDistance(Matrix &scaffoldingPoint, Vertex &vertex)
  * overlapping between the scaffold and membrane.
  * @note If the verbose flag is set, the function prints out information about each vertex's force due to the scaffold-membrane bond.
  */
-double Mesh::calculate_scaffolding_energy_force(bool doLocalSearch)
+double Mesh::calculate_scaffolding_energy_force(bool doLocalSearch, bool addToVertexTotal)
 {
     if (!param.isEnergyHarmonicBondIncluded)
     {
@@ -1076,93 +1220,73 @@ double Mesh::calculate_scaffolding_energy_force(bool doLocalSearch)
     // initialize total energy to zero; reset total force
     double totalEnergy = 0.0;
     forceTotalOnScaffolding = mat_calloc(3, 1);
-    forceOnScaffoldingPoints.assign(param.scaffoldingPoints.size(), Matrix(3, 1, true));
+    // Zeroed where they are when they are already there: assigning frees and
+    // allocates every Matrix, twice a step for every point.
+    bool zeroInPlace = forceOnScaffoldingPoints.size() == param.scaffoldingPoints.size();
+    for (std::size_t i = 0; zeroInPlace && i < forceOnScaffoldingPoints.size(); i++)
+    {
+        const gsl_matrix *m = forceOnScaffoldingPoints[i].mat;
+        zeroInPlace = m != NULL && m->size1 == 3 && m->size2 == 1;
+    }
+    if (zeroInPlace)
+    {
+        for (Matrix &force : forceOnScaffoldingPoints)
+        {
+            force.set_all(0.0);
+        }
+    }
+    else
+    {
+        forceOnScaffoldingPoints.assign(param.scaffoldingPoints.size(), Matrix(3, 1, true));
+    }
+
+    const bool surfaceBonds = scaffolding_binds_surface();
+    if (!surfaceBonds && param.scaffoldingBondSigned && param.scaffoldingBondSignedBy == "normal")
+    {
+        throw std::runtime_error("scaffoldingBondSignedBy = normal needs scaffoldingBindingSite = surface: "
+                                 "a control point has no normal to test.");
+    }
+    if (surfaceBonds)
+    {
+        totalEnergy += scaffolding_surface_bond_energy_force(addToVertexTotal);
+    }
+
+    // The bond slot of a vertex is the sum over the points bonded to it. It
+    // used to be assigned, so a vertex shared by several points kept only the
+    // last one's force while every point kept its own reaction: harmless to
+    // the minimizer, which moves the vertices by forceTotal (always summed),
+    // but the dynamics drives the membrane from this slot, and a membrane
+    // that feels one bond of six while the lattice feels all six is not
+    // action and reaction. It drifted (docs/protein_assembly.md section 6d).
+    for (int i = 0; !surfaceBonds && i < param.scaffoldingPoints.size(); i++)
+    {
+        const int index = param.scaffoldingPoints_correspondingVertexIndex[i];
+        if (index >= 0 && index < static_cast<int>(vertices.size()))
+        {
+            vertices[index].force.forceHarmonicBond.set_all(0.0);
+        }
+    }
 
     // iterate over spline points
-    for (int i = 0; i < param.scaffoldingPoints.size(); i++)
+    for (int i = 0; !surfaceBonds && i < param.scaffoldingPoints.size(); i++)
     {
         int index = param.scaffoldingPoints_correspondingVertexIndex[i];
-        if (param.harmonicBondSideWidth > 0.0)
+        if (index < 0 || index >= static_cast<int>(vertices.size()))
         {
-            // The bond, made continuous. The signed distance below charged a
-            // vertex under its point's plane 0.5 k (|r| + l)^2 instead of
-            // 0.5 k (|r| - l)^2: a jump of 2 k l |r| wherever a vertex beside
-            // its point crossed that plane, and a line search across it
-            // finds no step that lowers the energy. Here the bond is
-            // 0.5 k (|r| - l)^2 on both sides, and the side is charged by a
-            // wall of slope 2 k l in the depth u below the plane, rounded
-            // over the first harmonicBondSideWidth (a Huber function, so the
-            // energy is C1): E_side = 2 k l (u^2 / 2w) for u < w, and
-            // 2 k l (u - w/2) beyond. Straight under its point, deeper than
-            // w, a vertex is charged what the signed distance charged it,
-            // less the constant k l w.
-            const double k = param.springConst;
-            const double l = param.lbond;
-            const double w = param.harmonicBondSideWidth;
-            Matrix diffVec = vertices[index].coord - param.scaffoldingPoints[i];
-            const double distance = diffVec.calculate_norm();
-            const double depth = -diffVec(2, 0);
-            double sideEnergy = 0.0;
-            double sideSlope = 0.0; // d E_side / d depth
-            if (depth > 0.0)
-            {
-                if (depth < w)
-                {
-                    sideEnergy = 2.0 * k * l * depth * depth / (2.0 * w);
-                    sideSlope = 2.0 * k * l * depth / w;
-                }
-                else
-                {
-                    sideEnergy = 2.0 * k * l * (depth - w / 2.0);
-                    sideSlope = 2.0 * k * l;
-                }
-            }
-            totalEnergy += 0.5 * k * pow(distance - l, 2) + sideEnergy;
-
-            Matrix r_unit(3, 1);
-            get_unit_vector(diffVec, r_unit);
-            Matrix bondForce = -k * (distance - l) * r_unit;
-            // depth = p_z - x_z, so -dE_side/dx_z = +sideSlope: up, out of the wall
-            bondForce.set(2, 0, bondForce(2, 0) + sideSlope);
-            vertices[index].force.forceHarmonicBond = bondForce;
-            vertices[index].force.forceTotal += vertices[index].force.forceHarmonicBond;
-            forceTotalOnScaffolding -= vertices[index].force.forceHarmonicBond;
-            forceOnScaffoldingPoints[i] -= vertices[index].force.forceHarmonicBond;
+            // An inactive point of the protein assembly, bonded to nothing.
             continue;
         }
-        // harmonicBondSideWidth = 0: the legacy signed distance.
-        double distance = getDistance(param.scaffoldingPoints[i], vertices[index]);
-        // @test get absolute distance
-        // distance = abs(distance);
-
-        // calculate energy = 0.5 * k * (r - l)^2
-        totalEnergy += 0.5 * param.springConst * pow(distance - param.lbond, 2);
-
-        // vertices[index].energy.EnergySpline = 0.5 * springConst * (distance - lbond) * (distance - lbond);
-        // vertices[index].energy.EnergyTotal += vertices[index].energy.EnergySpline;
-        // calculate force = - k * (r - l) * normalize(vertexvec- splinepointvec)
-        Matrix r_unit(3, 1);
-        get_unit_vector(vertices[index].coord - param.scaffoldingPoints[i], r_unit);
-
-        // If distance < 0.0, this means that the scaffolding points are above the plane
-        // If using standard harmonic bonding equation, it would push the membrane further up
-        // However because we do not want any overlapping between the membrane and the scaffolding
-        // This is set to negative of original harmonic bond force in this case.
-        if (distance > 0.0)
-        {
-            vertices[index].force.forceHarmonicBond = -param.springConst * (distance - param.lbond) * r_unit;
-        }
-        else
-        {
-            //adapt negative distance using:
-            vertices[index].force.forceHarmonicBond = param.springConst * (distance - param.lbond) * r_unit;
-            //vertices[index].force.forceHarmonicBond = param.springConst * (distance + param.lbond) * r_unit;
-        }
+        Matrix bondForce(3, 1, true);
+        totalEnergy += scaffolding_vertex_bond(param.scaffoldingPoints[i], vertices[index].coord, &bondForce);
+        vertices[index].force.forceHarmonicBond += bondForce;
         // Add harmonic bond force to total nodal force
-        vertices[index].force.forceTotal += vertices[index].force.forceHarmonicBond;
+        if (addToVertexTotal)
+        {
+            vertices[index].force.forceTotal += bondForce;
+        }
         // Force exerted by membrane on scaffolding = reverse of force exerted by scaffolding on membrane
-        forceTotalOnScaffolding -= vertices[index].force.forceHarmonicBond;
-        forceOnScaffoldingPoints[i] -= vertices[index].force.forceHarmonicBond;
+        forceTotalOnScaffolding -= bondForce;
+        forceOnScaffoldingPoints[i] -= bondForce;
     }
 
     if (param.isGagScaffoldingEnergyIncluded || param.isIdealizedProteinLatticeEnergyIncluded)
@@ -1187,6 +1311,37 @@ double Mesh::calculate_scaffolding_energy_force(bool doLocalSearch)
     << forceTotalOnScaffolding(2, 0) << ") " << std::endl;
     }
     return totalEnergy;
+}
+
+double Mesh::refresh_scaffolding_bond_forces()
+{
+    for (Vertex &vertex : vertices)
+    {
+        vertex.force.forceHarmonicBond.set_all(0.0);
+    }
+    const double energy = calculate_scaffolding_energy_force(false, false);
+    if (scaffolding_binds_surface() && has_periodic_images())
+    {
+        // A surface point near a periodic seam depends on image control
+        // points; their share of the bond force belongs to their sources,
+        // as the full evaluation's fold gives it to them.
+        for (const int image : periodicImageVertices)
+        {
+            const int source = vertices[image].reflectiveVertexIndex;
+            if (source >= 0 && source < static_cast<int>(vertices.size()))
+            {
+                vertices[source].force.forceHarmonicBond += vertices[image].force.forceHarmonicBond;
+            }
+        }
+    }
+    for (int i = 0; i < static_cast<int>(vertices.size()); i++)
+    {
+        if (!is_independent_vertex(i))
+        {
+            vertices[i].force.forceHarmonicBond.set_all(0.0);
+        }
+    }
+    return energy;
 }
 
 bool Mesh::propagate_scaffolding()
@@ -1508,6 +1663,7 @@ bool Mesh::initialize_gag_scaffolding_topology()
         moleculeIdToPointIndex[referenceMoleculeIds[refIdx]] = referenceToPoint[refIdx];
     }
 
+    invalidate_gag_scaffolding_internal_energy();
     gagBonds.clear();
     gagAngles.clear();
     gagTorsions.clear();
@@ -1650,7 +1806,103 @@ double Mesh::calculate_gag_scaffolding_internal_energy() const
     {
         const_cast<Mesh *>(this)->initialize_gag_scaffolding_topology();
     }
-    return calculate_gag_scaffolding_internal_energy(param.scaffoldingPoints, gagSubunits);
+    LatticeEnergyMemo &memo = latticeEnergyMemo;
+    const bool keyed = gag_scaffolding_energy_key(memo.scratch);
+    if (keyed && memo.known && memo.scratch.size() == memo.key.size() &&
+        std::memcmp(memo.scratch.data(), memo.key.data(), memo.key.size() * sizeof(double)) == 0)
+    {
+        return memo.energy;
+    }
+    const double energy = calculate_gag_scaffolding_internal_energy(param.scaffoldingPoints, gagSubunits);
+    memo.evaluations++;
+    memo.key.swap(memo.scratch);
+    memo.energy = energy;
+    memo.known = keyed;
+    return energy;
+}
+
+bool Mesh::gag_scaffolding_energy_key(std::vector<double> &key) const
+{
+    // Ten numbers for the model, then fourteen per subunit: its point, its
+    // activity and, if it is active, its position and rotation (an
+    // inactive subunit is in no term of the energy; its slots are zero).
+    const std::size_t header = 10;
+    const std::size_t perSubunit = 14;
+    key.resize(header + perSubunit * gagSubunits.size());
+    double *out = key.data();
+    out[0] = static_cast<double>(latticeEnergyMemo.topologyVersion);
+    out[1] = param.isGagScaffoldingEnergyIncluded ? 1.0 : 0.0;
+    out[2] = param.isIdealizedProteinLatticeEnergyIncluded ? 1.0 : 0.0;
+    out[3] = param.gagKsigma;
+    out[4] = param.gagKtheta;
+    out[5] = param.gagKphi;
+    out[6] = param.gagKomega;
+    out[7] = static_cast<double>(gagSubunits.size());
+    out[8] = static_cast<double>(gagInteractions.size());
+    double reference = 0.0;
+    for (const GagInteraction &interaction : gagInteractions)
+    {
+        reference += interaction.expectedSigma;
+        for (const double angle : interaction.assocAngles)
+        {
+            reference += angle;
+        }
+        reference += 3.0 * interaction.subunit1 + 7.0 * interaction.subunit2;
+    }
+    out[9] = reference;
+    out += header;
+    const int points = static_cast<int>(param.scaffoldingPoints.size());
+    for (const GagSubunit &subunit : gagSubunits)
+    {
+        const int point = subunit.pointIndex;
+        const bool active = point >= 0 && point < points && scaffolding_point_active(point);
+        out[0] = static_cast<double>(point);
+        out[1] = active ? 1.0 : 0.0;
+        if (active)
+        {
+            const gsl_matrix *com = param.scaffoldingPoints[point].mat;
+            const gsl_matrix *rotation = subunit.rotation.mat;
+            if (com == NULL || com->size1 != 3 || com->size2 != 1 || rotation == NULL || rotation->size1 != 3 ||
+                rotation->size2 != 3)
+            {
+                // Not a lattice this key describes: remember nothing.
+                key.clear();
+                return false;
+            }
+            for (int d = 0; d < 3; d++)
+            {
+                out[2 + d] = com->data[d * com->tda];
+                for (int c = 0; c < 3; c++)
+                {
+                    out[5 + 3 * d + c] = rotation->data[d * rotation->tda + c];
+                }
+            }
+        }
+        else
+        {
+            std::memset(out + 2, 0, 12 * sizeof(double));
+        }
+        out += perSubunit;
+    }
+    return true;
+}
+
+void Mesh::set_gag_scaffolding_internal_energy(double energy) const
+{
+    if ((!param.isGagScaffoldingEnergyIncluded && !param.isIdealizedProteinLatticeEnergyIncluded) ||
+        !gagScaffoldingTopologyInitialized)
+    {
+        return;
+    }
+    LatticeEnergyMemo &memo = latticeEnergyMemo;
+    memo.known = gag_scaffolding_energy_key(memo.key);
+    memo.energy = energy;
+}
+
+void Mesh::invalidate_gag_scaffolding_internal_energy() const
+{
+    latticeEnergyMemo.known = false;
+    latticeEnergyMemo.topologyVersion++;
 }
 
 double Mesh::calculate_gag_scaffolding_internal_energy(const std::vector<Matrix> &scaffoldingPoints) const
@@ -1677,16 +1929,35 @@ double Mesh::calculate_gag_scaffolding_internal_energy(const std::vector<Matrix>
         const GagInteraction &interaction = gagInteractions[interactionIndex];
         const GagSubunit &subunit1 = subunits[interaction.subunit1];
         const GagSubunit &subunit2 = subunits[interaction.subunit2];
-        const Matrix interface1 = current_interface_coord(subunit1, interaction.interface1, scaffoldingPoints);
-        const Matrix interface2 = current_interface_coord(subunit2, interaction.interface2, scaffoldingPoints);
-        const Matrix com1 = scaffoldingPoints[subunit1.pointIndex];
-        const Matrix com2 = scaffoldingPoints[subunit2.pointIndex];
+        if (!scaffolding_point_active(subunit1.pointIndex) || !scaffolding_point_active(subunit2.pointIndex))
+        {
+            // A lattice bond to a monomer the protein assembly has not added.
+            continue;
+        }
+        gag_accumulate_interaction_energy(interaction,
+                                          scaffoldingPoints[subunit1.pointIndex],
+                                          scaffoldingPoints[subunit2.pointIndex],
+                                          subunit1, subunit2, totalEnergy);
+    }
+
+    return totalEnergy;
+}
+
+void Mesh::gag_accumulate_interaction_energy(const GagInteraction &interaction,
+                                             const Matrix &com1, const Matrix &com2,
+                                             const GagSubunit &subunit1, const GagSubunit &subunit2,
+                                             double &totalEnergy) const
+{
+    const bool useIdealizedMode = param.isIdealizedProteinLatticeEnergyIncluded;
+    {
+        const Matrix interface1 = com1 + subunit1.rotation * subunit1.localInterfaces.at(interaction.interface1);
+        const Matrix interface2 = com2 + subunit2.rotation * subunit2.localInterfaces.at(interaction.interface2);
 
         const Matrix sigmaVec = interface2 - interface1;
         const double sigma = sigmaVec.calculate_norm();
         if (!std::isfinite(sigma))
         {
-            continue;
+            return;
         }
         const double sigmaDelta = sigma - interaction.expectedSigma;
         totalEnergy += 0.5 * param.gagKsigma * sigmaDelta * sigmaDelta;
@@ -1700,8 +1971,8 @@ double Mesh::calculate_gag_scaffolding_internal_energy(const std::vector<Matrix>
         {
             if (subunit1.hasReferenceVector && subunit2.hasReferenceVector)
             {
-                const Matrix ref1 = current_reference_endpoint(subunit1, scaffoldingPoints);
-                const Matrix ref2 = current_reference_endpoint(subunit2, scaffoldingPoints);
+                const Matrix ref1 = com1 + subunit1.rotation * subunit1.localReferenceVector;
+                const Matrix ref2 = com2 + subunit2.rotation * subunit2.localReferenceVector;
                 const double omega = safe_dihedral(ref1, com1, com2, ref2);
                 const double omegaDelta = wrapped_angle_difference(omega, interaction.assocAngles[4]);
                 totalEnergy += 0.5 * param.gagKomega * omegaDelta * omegaDelta;
@@ -1718,8 +1989,15 @@ double Mesh::calculate_gag_scaffolding_internal_energy(const std::vector<Matrix>
             totalEnergy += 0.5 * param.gagKomega * omegaDelta * omegaDelta;
         }
     }
+}
 
-    return totalEnergy;
+double Mesh::gag_interaction_energy(const GagInteraction &interaction,
+                                    const Matrix &com1, const Matrix &com2,
+                                    const GagSubunit &subunit1, const GagSubunit &subunit2) const
+{
+    double energy = 0.0;
+    gag_accumulate_interaction_energy(interaction, com1, com2, subunit1, subunit2, energy);
+    return energy;
 }
 
 std::vector<Matrix> Mesh::calculate_gag_scaffolding_forces_fd() const

@@ -159,6 +159,9 @@ void DynamicModel::next_step()
     {
         update_bead(this->iteration);
     }
+    // The scaffolding's harmonic bond, when a scaffold is in the run (the
+    // static scaffold or the protein assembly).
+    const bool scaffoldOn = mesh.param.isEnergyHarmonicBondIncluded;
 
     if (mesh.param.fdtConsistentSurfaceUpdate)
     {
@@ -198,6 +201,13 @@ void DynamicModel::next_step()
                 if (beadOn)
                 {
                     f += beadForce(i, j);
+                }
+                if (scaffoldOn)
+                {
+                    // The harmonic bond to the scaffolding points. It used
+                    // to be evaluated and logged but never to reach the
+                    // step: a scaffold in the dynamics was inert.
+                    f += mesh.vertices[i].force.forceHarmonicBond(j, 0);
                 }
                 nodalForce.set(i, j, std::isnan(f) ? 0.0 : f);
             }
@@ -297,6 +307,10 @@ void DynamicModel::next_step()
                 if (!mesh.param.fdtConsistentSurfaceUpdate && beadOn)
                 {
                     forceterm += beadForce(i, j);
+                }
+                if (!mesh.param.fdtConsistentSurfaceUpdate && scaffoldOn)
+                {
+                    forceterm += mesh.vertices[i].force.forceHarmonicBond(j, 0);
                 }
                 //std::cout << "Force @ " << i << " , "<< j << " = "  << forceterm << std::endl;
                 if (std::isnan(forceterm))

@@ -199,7 +199,16 @@ EdgeFlipSweepStats Mesh::edge_flip_sweep(long long iteration, std::vector<EdgeFl
 
         const bool carryLipids = lipid_flow_local() && !faceArea0.empty();
         const MeshEdge edgeBeforeFlip = edges[iEdge];
+        // Scaffolding points bound to the surface here are carried onto the
+        // new triangulation, to where the trial priced them.
+        const ScaffoldFlipCarry boundPoints =
+            scaffolding_binds_surface() ? scaffolding_prepare_flip(flip_patch_faces(iEdge))
+                                        : ScaffoldFlipCarry();
         flip_edge(iEdge);
+        if (!boundPoints.points.empty())
+        {
+            scaffolding_carry_after_flip(boundPoints, edges[iEdge].face[0], edges[iEdge].face[1]);
+        }
         if (carryLipids)
         {
             // The two new triangles carry the relaxed areas the trial

@@ -1,0 +1,107 @@
+############################################
+## The sticky bead: docs/bead_push_benchmark.md section 9
+############################################
+
+beadEnabled = false
+# no bead: the flat sheet under the reservoir alone (docs/flat_tension_matrix.md)
+beadCenterX = 0.0
+beadCenterY = 0.0
+beadCenterZ = -5.0               # the sheet is at z = 10: 5 nm of clearance at the start
+beadVelocityX = 0.0
+beadVelocityY = 0.0
+beadVelocityZ = 0.5              # nm/us
+beadStartIteration = 0
+beadStopIteration = 70000       # 35 nm of travel, then it holds at z = 30
+
+############################################
+## Boundary Conditions: periodic along both axes, mean height pinned
+############################################
+
+boundaryType = Mixed
+boundaryTypeX = Periodic
+boundaryTypeY = Periodic
+meanHeightPinned = true          # the surrounding membrane holds the tile's mean height
+surfaceSolver = iterative
+
+############################################
+## Geometric Parameters
+############################################
+
+lFace = 5.0
+isFlat = true
+sideX = 130.0
+sideY = 130.0                    # the generated sheet; the periodic tile is 30 nm narrower (the image bands)
+
+############################################
+## Physical Properties
+############################################
+
+c0Insertion = 0.0
+c0Membrane = 0.0
+kcMembraneBending = 83.4         # 20 kT
+usMembraneStretching = 250.0     # the bilayer's modulus; the reservoir supplies the area
+setRelaxAreaToDefault = true
+uvVolumeConstraint = 0.0
+isGlobalConstraint = true
+forceBackend = cpu
+KBT = 4.17
+
+############################################
+## Dynamics
+############################################
+
+maxIterations = 600000
+timeStep = 0.001                 # us
+diffConst = 1.0                  # nm^2/us
+randomSeed = 20261012
+meshpointOutput = true
+meshpointOutputInterval = 200
+xyzOutput = false
+fdtConsistentSurfaceUpdate = true
+localOutput = false               # per-face energies and per-vertex forces beside every frame
+
+############################################
+## The fluid mesh: docs/edge_flip_plan.md, docs/fluidity_results.md
+############################################
+
+inPlaneDynamicsEnabled = true
+edgeSpringEnabled = true
+edgeTetherShape = flat
+edgeTetherMinRatio = 0.7
+edgeTetherMaxRatio = 1.75
+edgeSpringConstant = 83.4
+triangleShapeEnabled = true
+triangleShapeMinAltitudeRatio = 0.4
+triangleShapeConstant = 83.4
+creaseWallEnabled = true
+creaseWallAngle = 60.0
+creaseWallConstant = 500.0
+edgeFlipEnabled = true
+edgeFlipAttemptRate = 0.5     # attempts per edge per us: the fluidity knob
+edgeFlipInterval = 1
+edgeFlipMinValence = 4
+edgeFlipMaxValence = 8
+irregularPatchDepthScale = 1.0
+
+############################################
+## The area reservoir: uniform scaling of the box at a frame tension of 0.0 pN/nm (docs/elastic_box.md)
+############################################
+
+elasticBoxEnabled = true
+elasticBoxTension = 0.0
+elasticBoxMobility = 0.02        # fast enough to follow a bead at 0.5 nm/us
+elasticBoxThermal = true
+elasticBoxCoupling = isotropic
+elasticBoxMaxStrainPerStep = 0.001
+elasticBoxVertexGasTerm = true
+lipidFlowMode = off
+
+############################################
+## Off for this run
+############################################
+
+isInsertionIncluded = false
+isEnergyHarmonicBondIncluded = false
+thermalFluctuationEnabled = false
+externalForceEnabled = false
+VERBOSE_MODE = false
