@@ -294,15 +294,20 @@ TEST(SphereMeshTest, IsRefusedWithoutThePerVertexBoundaryOrWithMeshFiles)
  * else: with the noise off, one step raises the volume when the constraint
  * is on and leaves it when it is off -- the sphere is the bending minimum
  * and sits at its area target.
+ *
+ * The step sums its forces in two places, one for each setting of
+ * fdtConsistentSurfaceUpdate, so both are run. A uniform push is the same on
+ * the control points as on the limit surface, and the bounds hold for both.
  */
 TEST(SphereMeshTest, VolumeConstraintForceReachesTheBrownianStep)
 {
-    const auto volume_after_one_step = [](double uVol) {
+    const auto volume_after_one_step = [](double uVol, bool fdtConsistent) {
         testing::internal::CaptureStdout();
         Vesicle vesicle(20.0, 5.0, uVol);
         DynamicMesh &mesh = *vesicle.mesh;
         mesh.param.timeStep = 0.001;
         mesh.param.diffConst = 1.0;
+        mesh.param.fdtConsistentSurfaceUpdate = fdtConsistent;
         const double before = mesh.param.vol0;
         mesh.param.vol0 = 1.1 * before;
         mesh.Compute_Energy_And_Force();
@@ -325,15 +330,20 @@ TEST(SphereMeshTest, VolumeConstraintForceReachesTheBrownianStep)
         return volume / before;
     };
 
-    const double off = volume_after_one_step(0.0);
-    const double on = volume_after_one_step(10.0);
-    // Off, what moves the volume is the discrete sphere's own residual
-    // bending force, fifty times smaller.
-    EXPECT_NEAR(off, 1.0, 2.0e-5);
-    // p = uVol (V0 - V) / V0 = 0.91 pN/nm^2 on every vertex's 21 nm^2, times
-    // D dt / kT: 5e-3 nm outward on a 20 nm sphere, 7e-4 of its volume.
-    EXPECT_GT(on, 1.0 + 3.0e-4);
-    EXPECT_LT(on, 1.0 + 2.0e-3);
+    for (const bool fdtConsistent : {true, false})
+    {
+        SCOPED_TRACE(fdtConsistent ? "fdtConsistentSurfaceUpdate = true" : "fdtConsistentSurfaceUpdate = false");
+        const double off = volume_after_one_step(0.0, fdtConsistent);
+        const double on = volume_after_one_step(10.0, fdtConsistent);
+        // Off, what moves the volume is the discrete sphere's own residual
+        // bending force, fifty times smaller.
+        EXPECT_NEAR(off, 1.0, 2.0e-5);
+        // p = uVol (V0 - V) / V0 = 0.91 pN/nm^2 on every vertex's 21 nm^2,
+        // times D dt / kT: 5e-3 nm outward on a 20 nm sphere, 7e-4 of its
+        // volume.
+        EXPECT_GT(on, 1.0 + 3.0e-4);
+        EXPECT_LT(on, 1.0 + 2.0e-3);
+    }
 }
 
 /// The driver end to end: a short thermal run of a vesicle with the volume
