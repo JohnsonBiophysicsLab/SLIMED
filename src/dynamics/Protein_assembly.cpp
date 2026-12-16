@@ -1930,6 +1930,67 @@ void ProteinAssembly::append_log(const std::string &filepath, int iteration)
     relaxationsSinceLog = 0;
 }
 
+ScaffoldSurfaceBinding ProteinAssembly::binding_and_point(int i, double bound[3]) const
+{
+    ScaffoldSurfaceBinding binding;
+    if (i < static_cast<int>(mesh.scaffoldingSurfaceBindings.size()))
+    {
+        binding = mesh.scaffoldingSurfaceBindings[i];
+    }
+    bound[0] = bound[1] = bound[2] = 0.0;
+    if (binding.face >= 0)
+    {
+        mesh.surface_binding_position(binding, bound);
+    }
+    return binding;
+}
+
+void ProteinAssembly::add_frame_arrays(slimed::TrajectoryArrays &frame) const
+{
+    const std::vector<int> &correspondence = mesh.param.scaffoldingPoints_correspondingVertexIndex;
+    const std::size_t rows = addOrder.size();
+    const bool onSurface = mesh.scaffolding_binds_surface();
+    std::vector<double> points;
+    std::vector<double> normals;
+    std::vector<int> boundVertices;
+    std::vector<int> faces;
+    std::vector<int> corners;
+    std::vector<double> barycentric;
+    std::vector<double> boundPoints;
+    for (const int i : addOrder)
+    {
+        const Matrix &p = position(i);
+        const Matrix nrm = normal(i);
+        for (int axis = 0; axis < 3; axis++)
+        {
+            points.push_back(p(axis, 0));
+            normals.push_back(nrm(axis, 0));
+        }
+        boundVertices.push_back((i < static_cast<int>(correspondence.size())) ? correspondence[i] : -1);
+        if (onSurface)
+        {
+            double bound[3];
+            const ScaffoldSurfaceBinding binding = binding_and_point(i, bound);
+            faces.push_back(binding.face);
+            corners.insert(corners.end(), binding.corner, binding.corner + 3);
+            barycentric.insert(barycentric.end(), binding.bary, binding.bary + 3);
+            boundPoints.insert(boundPoints.end(), bound, bound + 3);
+        }
+    }
+    frame.integers("protein_monomer", rows, 1, addOrder);
+    frame.integers("protein_added_at", rows, 1, addIteration);
+    frame.reals("protein_position", rows, 3, points);
+    frame.reals("protein_normal", rows, 3, normals);
+    frame.integers("protein_vertex", rows, 1, boundVertices);
+    if (onSurface)
+    {
+        frame.integers("protein_face", rows, 1, faces);
+        frame.integers("protein_corners", rows, 3, corners);
+        frame.reals("protein_barycentric", rows, 3, barycentric);
+        frame.reals("protein_bound_point", rows, 3, boundPoints);
+    }
+}
+
 void ProteinAssembly::append_frame(const std::string &filepath, int iteration)
 {
     std::ofstream out(filepath, std::ios::app);
@@ -1962,16 +2023,8 @@ void ProteinAssembly::append_frame(const std::string &filepath, int iteration)
             << ',' << nrm(1, 0) << ',' << nrm(2, 0) << ',' << vertex << ',' << addIteration[k];
         if (mesh.scaffolding_binds_surface())
         {
-            ScaffoldSurfaceBinding binding;
-            if (i < static_cast<int>(mesh.scaffoldingSurfaceBindings.size()))
-            {
-                binding = mesh.scaffoldingSurfaceBindings[i];
-            }
-            double bound[3] = {0.0, 0.0, 0.0};
-            if (binding.face >= 0)
-            {
-                mesh.surface_binding_position(binding, bound);
-            }
+            double bound[3];
+            const ScaffoldSurfaceBinding binding = binding_and_point(i, bound);
             out << ',' << binding.face << ',' << binding.corner[0] << ',' << binding.corner[1] << ','
                 << binding.corner[2] << ',' << binding.bary[0] << ',' << binding.bary[1] << ','
                 << binding.bary[2] << ',' << bound[0] << ',' << bound[1] << ',' << bound[2];

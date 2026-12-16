@@ -21,12 +21,14 @@
 #include <sys/stat.h>
 
 #include "mesh/Mesh.hpp"
+#include "mesh/Sphere_mesh.hpp"
 #include "model/Record.hpp"
 #include "model/Model.hpp"
 #include "mesh/Vertex.hpp"
 #include "Parameters.hpp"
 #include "linalg/Linear_algebra.hpp"
 #include "Dynamics.hpp"
+#include "io/Trajectory_file.hpp"
 
 /**
  * @brief Remove spaces, tabs and carriage returns from a string
@@ -255,17 +257,54 @@ inline bool mesh_comes_from_files(const Param &param)
     return !param.meshVerticesFile.empty() || !param.meshFacesFile.empty();
 }
 
+/// Whether the parameters ask for the generated flat sheet: no mesh files
+/// and no sphere. The sheet is the one mesh the drivers lift off z = 0.
+inline bool mesh_is_generated_sheet(const Param &param)
+{
+    return !mesh_comes_from_files(param) && !param.isSphere;
+}
+
 /**
- * @brief Build the run's mesh the way the parameters say: from the mesh
- * files when meshVerticesFile and meshFacesFile are set, otherwise the
- * generated flat sheet.
+ * @brief Build the run's mesh the way the parameters say: the generated
+ * closed sphere when isSphere is set, the mesh files when meshVerticesFile
+ * and meshFacesFile are set, otherwise the generated flat sheet.
  *
- * @throw std::runtime_error if only one of the two files is set.
+ * @throw std::runtime_error if only one of the two files is set, or if
+ *        isSphere is set together with mesh files or without
+ *        boundaryType = Mixed.
  */
 template <class MeshT>
 void setup_mesh_from_parameters(MeshT &mesh)
 {
     const Param &param = mesh.param;
+    if (param.isSphere)
+    {
+        // The generated closed sphere (mesh/Sphere_mesh.hpp). It goes in
+        // through the same door as an imported mesh, so a DynamicMesh gets
+        // its own setup on top.
+        if (mesh_comes_from_files(param))
+        {
+            throw std::runtime_error(
+                "[setup_mesh_from_parameters] isSphere = true generates the mesh; remove "
+                "meshVerticesFile and meshFacesFile, or set isSphere = false to load them.");
+        }
+        if (param.boundaryCondition != BoundaryType::Mixed)
+        {
+            throw std::runtime_error(
+                std::string("[setup_mesh_from_parameters] isSphere = true needs boundaryType = Mixed "
+                            "(and, for the dynamics, surfaceSolver = iterative): a closed sphere has "
+                            "no boundary, and the global modes read one off the grid position of a "
+                            "flat sheet. The boundary condition is ") +
+                boundary_type_name(param.boundaryCondition) + ".");
+        }
+        const slimed::SphereMeshData sphere = slimed::build_sphere_mesh(param.radius, param.lFace);
+        std::cout << "[setup_mesh_from_parameters] Sphere of radius " << param.radius << ": frequency "
+                  << sphere.frequency << ", " << sphere.vertices.size() << " vertices, "
+                  << sphere.faces.size() << " faces, mean edge " << sphere.meanEdgeLength
+                  << " (lFace " << param.lFace << ")." << std::endl;
+        mesh.setup_from_vertices_faces(sphere.vertices, sphere.faces);
+        return;
+    }
     if (!mesh_comes_from_files(param))
     {
         mesh.setup_flat();
@@ -463,6 +502,29 @@ void dynamics_create_local_files(DynamicMesh &mesh, const DynamicModel &model,
  */
 void dynamics_output_local_frame(DynamicMesh &mesh, const DynamicModel &model,
                                  const std::string &filename);
+
+/**
+ * @name The binary trajectory (Param::trajectoryFormat, io/Trajectory_file.hpp)
+ *
+ * The numbers of the text files above, as arrays of a chunk.
+ * @{
+ */
+/// What the file says about its run: time step, frame interval, counts, and
+/// the header line of EnergyForce.csv.
+std::vector<std::pair<std::string, std::string>> dynamics_trajectory_metadata(const DynamicMesh &mesh);
+
+/// "mesh", with Param::trajectorySurfaceOutput "surface", and with
+/// @p withFaces "faces".
+void dynamics_add_mesh_arrays(slimed::TrajectoryArrays &frame, const DynamicMesh &mesh, bool withFaces);
+
+/// "face_energy" (4 columns) and "vertex_force" (12): the rows of
+/// faceenergy<filename>.csv and vertexforce<filename>.csv.
+void dynamics_add_local_arrays(slimed::TrajectoryArrays &frame, const DynamicMesh &mesh, const DynamicModel &model);
+
+/// "energy": rows [first, last) of the model's record, as write_energy_force_rows().
+void dynamics_add_energy_rows(slimed::TrajectoryArrays &chunk, const Model &model, std::size_t first,
+                              std::size_t last);
+/** @} */
 
 /**
  * @name The dynamics outputs across a checkpoint and a restart

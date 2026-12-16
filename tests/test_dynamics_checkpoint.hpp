@@ -23,5 +23,6 @@
 #include "io/Binary_stream.hpp"
 #include "io/Dynamics_checkpoint.hpp"
 #include "io/Dynamics_seed.hpp"
+#include "io/Trajectory_file.hpp"
 #include "io/io.hpp"
 #include "model/Record.hpp"

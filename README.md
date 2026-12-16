@@ -443,6 +443,10 @@ $$
 M_{m} = C^{-1} M_{s}
 $$
 
+### Binary trajectories
+
+`trajectoryFormat = binary` writes the frames (control points, limit surface, connectivity, proteins, local fields) and the per-step energies to one compressed file, `trajectory<prefix>.sltrj`, in place of the CSV files: 3 to 8 times smaller on the runs measured. `analysis/slimed_trajectory.py` reads it, exports the CSV files for scripts that need them, and packs runs already written as CSV. The default is still `csv`. See [docs/binary_trajectory.md](docs/binary_trajectory.md).
+
 ### Protein assembly during the dynamics
 
 `proteinAssemblyEnabled = true` grows the scaffolding lattice (`scaffoldingFileName`, one centre of mass per line, e.g. `data/sample_csv/GagR50S_45.csv`) one monomer at a time while the membrane runs: the run starts from one monomer bonded `lbond` below the membrane and adds a lattice neighbour of the assembled cluster every `proteinAssemblyAddInterval` iterations, unconditionally or through a Metropolis test, until the whole lattice is in. `proteinAssemblyMode = rigid` moves the lattice as one body, as the minimizer's scaffold; `bonded` makes every monomer a rigid subunit held by the NERDSS-style bond energy (sigma, theta, omega, and phi with a Gag reference). The proteins relax deterministically between additions; the membrane's dynamics is unchanged, and its bond force now reaches the Brownian step. Writes `<prefix>assembly.csv` and `<prefix>proteins.csv`. Examples: `data/example/protein_assembly_rigid.params` and `_bonded.params`, summarised by `analysis/protein_assembly_analysis.py` and animated by `analysis/protein_assembly_animation.py`; the model, the parameters and the proof-of-concept runs are in [docs/protein_assembly.md](docs/protein_assembly.md).

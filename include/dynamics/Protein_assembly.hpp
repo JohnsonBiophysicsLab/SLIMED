@@ -25,6 +25,7 @@
 #include "Lattice_kernel.hpp"
 #include "io/Binary_stream.hpp"
 #include "io/Dynamics_seed.hpp"
+#include "io/Trajectory_file.hpp"
 
 class ProteinAssembly
 {
@@ -110,6 +111,10 @@ public:
     /// Append the assembled monomers' positions, normals and bonded vertices
     /// for this iteration to the protein trajectory (header when new).
     void append_frame(const std::string &filepath, int iteration);
+
+    /// The columns of append_frame() as arrays of a binary trajectory frame
+    /// (io/Trajectory_file.hpp), one row per assembled monomer.
+    void add_frame_arrays(slimed::TrajectoryArrays &frame) const;
 
     /// @name State the driver and the tests read
     /// @{
@@ -336,6 +341,10 @@ private:
     std::vector<lattice_kernel::Pose> factorPoses;
     void orient_lattice();
     void activate(int monomer, int iteration, const Matrix &point, const Matrix &rotation);
+
+    /// Where monomer @p i is bound on the limit surface, and the surface
+    /// point itself (zero when it is not bound).
+    ScaffoldSurfaceBinding binding_and_point(int i, double bound[3]) const;
     int choose_candidate(const std::vector<int> &candidates);
     double membrane_bond_energy(const Matrix &point) const;
     int nearest_vertex(const Matrix &point) const;

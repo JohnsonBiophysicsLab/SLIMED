@@ -60,6 +60,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # GSL is used by Parameters.hpp, Linear_algebra.hpp and Scaffolding_points.cpp.
 find_package(GSL REQUIRED)
 
+# Compresses the binary trajectory (src/io/Trajectory_file.cpp).  Optional: a
+# build without it writes the same file uncompressed, about 2 times larger.
+find_package(ZLIB)
+
 # std::thread in the *_multithreading executables, and GoogleTest, need pthread.
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
@@ -132,6 +136,11 @@ target_include_directories(slimed_core PUBLIC "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(slimed_core
     PUBLIC  GSL::gsl GSL::gslcblas Threads::Threads
     PRIVATE slimed_coverage)
+
+if(ZLIB_FOUND)
+    target_link_libraries(slimed_core PUBLIC ZLIB::ZLIB)
+    target_compile_definitions(slimed_core PRIVATE SLIMED_WITH_ZLIB)
+endif()
 
 #---------------------------------------------------------------------------
 # OpenMP
@@ -248,6 +257,11 @@ message(STATUS "  ${PROJECT_NAME} ${PROJECT_VERSION}")
 message(STATUS "    C++ compiler ...... ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
 message(STATUS "    Build type ........ ${CMAKE_BUILD_TYPE}")
 message(STATUS "    GSL ............... ${GSL_VERSION}")
+if(ZLIB_FOUND)
+    message(STATUS "    zlib .............. ${ZLIB_VERSION_STRING}")
+else()
+    message(STATUS "    zlib .............. not found: binary trajectories are written uncompressed")
+endif()
 message(STATUS "    OpenMP (-DOMP) .... ${SLIMED_ENABLE_OPENMP}")
 message(STATUS "    Coverage .......... ${SLIMED_ENABLE_COVERAGE}")
 message(STATUS "    Unit tests ........ ${SLIMED_BUILD_TESTS}")

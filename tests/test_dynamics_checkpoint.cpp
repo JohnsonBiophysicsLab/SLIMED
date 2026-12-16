@@ -799,6 +799,103 @@ TEST(DynamicsRestart, AClampedAssemblyRunStoppedAndRestartedWritesTheSameOutputs
     EXPECT_FALSE(file_exists(whole.path() + "/inputbox.csv"));
 }
 
+namespace
+{
+
+/// The frames of two binary trajectories are the same chunks with the same
+/// numbers, and so are the energies of every step -- not how those are
+/// divided into chunks: a checkpoint writes the rows there are.
+void expect_same_trajectory(const std::string &reference, const std::string &other)
+{
+    const std::vector<slimed::TrajectoryChunk> a = slimed::read_trajectory_file(reference);
+    const std::vector<slimed::TrajectoryChunk> b = slimed::read_trajectory_file(other);
+    auto frames = [](const std::vector<slimed::TrajectoryChunk> &chunks) {
+        std::vector<const slimed::TrajectoryChunk *> out;
+        for (const slimed::TrajectoryChunk &chunk : chunks)
+        {
+            if (chunk.kind == slimed::TrajectoryChunkKind::Frame)
+            {
+                out.push_back(&chunk);
+            }
+        }
+        return out;
+    };
+    auto energies = [](const std::vector<slimed::TrajectoryChunk> &chunks) {
+        std::vector<double> out;
+        for (const slimed::TrajectoryChunk &chunk : chunks)
+        {
+            if (chunk.kind == slimed::TrajectoryChunkKind::Energy)
+            {
+                const std::vector<double> &rows = chunk.find("energy")->values;
+                out.insert(out.end(), rows.begin(), rows.end());
+            }
+        }
+        return out;
+    };
+    const auto framesA = frames(a);
+    const auto framesB = frames(b);
+    ASSERT_GT(framesA.size(), 2u);
+    ASSERT_EQ(framesA.size(), framesB.size());
+    for (std::size_t k = 0; k < framesA.size(); k++)
+    {
+        EXPECT_EQ(framesA[k]->iteration, framesB[k]->iteration);
+        ASSERT_EQ(framesA[k]->arrays.size(), framesB[k]->arrays.size()) << "frame " << k;
+        for (std::size_t i = 0; i < framesA[k]->arrays.size(); i++)
+        {
+            EXPECT_EQ(framesA[k]->arrays[i].name, framesB[k]->arrays[i].name) << "frame " << k;
+            EXPECT_EQ(framesA[k]->arrays[i].values, framesB[k]->arrays[i].values)
+                << "frame " << k << ", " << framesA[k]->arrays[i].name;
+        }
+    }
+    EXPECT_EQ(energies(a), energies(b));
+}
+
+} // namespace
+
+TEST(DynamicsRestart, TheBinaryTrajectoryOfARestartedRunIsThatOfTheWholeRun)
+{
+    const OneThread one;
+    const Lines binary = {"trajectoryFormat = binary", "trajectoryPrecision = double"};
+    const std::string file = "/trajectoryinput.sltrj";
+    for (const bool fluid : {true, false})
+    {
+        const Lines run =
+            with(fluid ? periodic_fluid_run(current_directory()) : clamped_run(current_directory()), binary);
+        TempDirectory whole;
+        TempDirectory pieces;
+        ASSERT_NO_THROW(run_whole(whole.path(), run, 45));
+        ASSERT_NO_THROW(run_in_pieces(pieces.path(), run, {9, 10, 14, 30, 37, 45}));
+        expect_same_trajectory(whole.path() + file, pieces.path() + file);
+        EXPECT_FALSE(file_exists(pieces.path() + "/meshpointinput.csv"));
+        EXPECT_FALSE(file_exists(pieces.path() + "/inputproteins.csv"));
+
+        // A run killed past its checkpoint, inside a frame.
+        TempDirectory killed;
+        {
+            WorkingDirectory in(killed.path());
+            write_params(with(with(run, kCheckpointKeys), {"maxIterations = 16"}));
+            run_dynamics_flat("input");
+            const std::string atCheckpoint = read_bytes("trajectoryinput.sltrj");
+            write_bytes("trajectoryinput.sltrj", atCheckpoint + atCheckpoint.substr(16, 500));
+            write_params(with(with(run, kCheckpointKeys), {"restartInputFile = run.ckpt", "maxIterations = 45"}));
+            run_dynamics_flat("input");
+        }
+        expect_same_trajectory(whole.path() + file, killed.path() + file);
+    }
+}
+
+TEST(DynamicsRestart, ARestartThatChangesTheTrajectoryFormatIsRefused)
+{
+    const OneThread one;
+    const Lines run = with(clamped_run(current_directory()), kCheckpointKeys);
+    TempDirectory directory;
+    WorkingDirectory in(directory.path());
+    write_params(with(run, {"maxIterations = 9"}));
+    run_dynamics_flat("input");
+    write_params(with(run, {"maxIterations = 20", "restartInputFile = run.ckpt", "trajectoryFormat = binary"}));
+    EXPECT_THROW(run_dynamics_flat("input"), std::runtime_error);
+}
+
 TEST(DynamicsRestart, ARunThatWentOnPastItsCheckpointIsCutBackToIt)
 {
     const OneThread one;

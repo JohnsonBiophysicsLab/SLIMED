@@ -720,6 +720,108 @@ void dynamics_output_local_frame(DynamicMesh &mesh, const DynamicModel &model,
     write_local_frame(mesh, model);
 }
 
+std::vector<std::pair<std::string, std::string>> dynamics_trajectory_metadata(const DynamicMesh &mesh)
+{
+    auto number = [](double value) {
+        std::ostringstream text;
+        text << setprecision(17) << value;
+        return text.str();
+    };
+    const Param &param = mesh.param;
+    return {{"vertices", std::to_string(mesh.vertices.size())},
+            {"faces", std::to_string(mesh.faces.size())},
+            {"timeStep", number(param.timeStep)},
+            {"meshpointOutputInterval", std::to_string(param.meshpointOutputInterval)},
+            {"trajectoryPrecision", param.trajectoryPrecision},
+            {"edgeFlipEnabled", param.edgeFlipEnabled ? "true" : "false"},
+            {"energy_columns", energy_force_csv_header(mesh.regularizationInTotals)}};
+}
+
+void dynamics_add_mesh_arrays(slimed::TrajectoryArrays &frame, const DynamicMesh &mesh, bool withFaces)
+{
+    const std::size_t nVertices = mesh.vertices.size();
+    auto coordinates = [&](const char *name, const Matrix &coords) {
+        std::vector<double> values;
+        values.reserve(3 * nVertices);
+        for (std::size_t v = 0; v < nVertices; v++)
+        {
+            for (int axis = 0; axis < 3; axis++)
+            {
+                values.push_back(coords(static_cast<int>(v), axis));
+            }
+        }
+        frame.reals(name, nVertices, 3, values);
+    };
+    coordinates("mesh", mesh.matMesh);
+    if (mesh.param.trajectorySurfaceOutput)
+    {
+        coordinates("surface", mesh.matSurface);
+    }
+    if (withFaces)
+    {
+        std::vector<int> corners;
+        corners.reserve(3 * mesh.faces.size());
+        for (const Face &face : mesh.faces)
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                corners.push_back(face.adjacentVertices[c]);
+            }
+        }
+        frame.integers("faces", mesh.faces.size(), 3, corners);
+    }
+}
+
+void dynamics_add_local_arrays(slimed::TrajectoryArrays &frame, const DynamicMesh &mesh, const DynamicModel &model)
+{
+    std::vector<double> energies;
+    energies.reserve(4 * mesh.faces.size());
+    for (const Face &face : mesh.faces)
+    {
+        energies.push_back(face.energy.energyCurvature);
+        energies.push_back(face.energy.energyRegularization);
+        energies.push_back(face.meanCurvature);
+        energies.push_back(face.elementArea);
+    }
+    frame.reals("face_energy", mesh.faces.size(), 4, energies);
+
+    const bool bead = mesh.param.beadEnabled;
+    std::vector<double> forces;
+    forces.reserve(12 * mesh.vertices.size());
+    for (std::size_t v = 0; v < mesh.vertices.size(); v++)
+    {
+        const Force &force = mesh.vertices[v].force;
+        for (const Matrix *term : {&force.forceCurvature, &force.forceArea, &force.forceRegularization})
+        {
+            for (int axis = 0; axis < 3; axis++)
+            {
+                forces.push_back((*term)(axis, 0));
+            }
+        }
+        for (int axis = 0; axis < 3; axis++)
+        {
+            forces.push_back(bead ? model.beadForce(static_cast<int>(v), axis) : 0.0);
+        }
+    }
+    frame.reals("vertex_force", mesh.vertices.size(), 12, forces);
+}
+
+void dynamics_add_energy_rows(slimed::TrajectoryArrays &chunk, const Model &model, std::size_t first,
+                              std::size_t last)
+{
+    std::vector<double> values;
+    values.reserve(8 * (last - first));
+    for (std::size_t j = first; j < last; j++)
+    {
+        const Energy &energy = model.record.energyVec[j];
+        values.insert(values.end(),
+                      {energy.energyCurvature, energy.energyArea, energy.energyRegularization,
+                       energy.energyHarmonicBond, energy.energyGagScaffolding, energy.energyIdealizedProteinLattice,
+                       energy.energyTotal, model.record.meanForce[j]});
+    }
+    chunk.reals("energy", last - first, 8, values);
+}
+
 void dynamics_flush_output_files()
 {
     if (trajectoryMeshPointCsv.is_open())

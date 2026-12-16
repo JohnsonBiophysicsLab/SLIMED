@@ -17,6 +17,7 @@ std::ostream& operator<<(std::ostream& os, const Param& param)
     os << "spontCurv: " << param.spontCurv << std::endl;
     os << "sideX: " << param.sideX << std::endl;
     os << "sideY: " << param.sideY << std::endl;
+    os << "isSphere: " << param.isSphere << std::endl;
     os << "radius: " << param.radius << std::endl;
     os << "lFace: " << param.lFace << std::endl;
     os << "nFaceX: " << param.nFaceX << std::endl;
@@ -53,6 +54,9 @@ std::ostream& operator<<(std::ostream& os, const Param& param)
     os << "usingRpi: " << param.usingRpi << std::endl;
     os << "xyzOutput: " << param.xyzOutput << std::endl;
     os << "meshpointOutput: " << param.meshpointOutput << std::endl;
+    os << "trajectoryFormat: " << param.trajectoryFormat << std::endl;
+    os << "trajectoryPrecision: " << param.trajectoryPrecision << std::endl;
+    os << "trajectorySurfaceOutput: " << param.trajectorySurfaceOutput << std::endl;
     os << "isEnergyHarmonicBondIncluded: " << param.isEnergyHarmonicBondIncluded << std::endl;
     os << std::endl << "springConst: " << param.springConst << std::endl;
     os << "springConstScaler: " << param.springConstScaler << std::endl;

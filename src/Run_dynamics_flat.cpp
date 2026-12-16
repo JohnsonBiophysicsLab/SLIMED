@@ -3,6 +3,7 @@
 #include "dynamics/Protein_assembly.hpp"
 #include "io/Dynamics_checkpoint.hpp"
 #include "io/Dynamics_seed.hpp"
+#include "io/Trajectory_file.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -69,6 +70,98 @@ private:
     std::ofstream out_;
     bool headerDue_ = true;
     std::size_t written_ = 0;
+};
+
+/**
+ * @brief trajectory<name>.sltrj, the binary trajectory of the run
+ * (Param::trajectoryFormat = binary | both).
+ *
+ * A frame is one chunk with everything the text files spread over four or
+ * more; the energies of every step are chunks of their own, written where
+ * EnergyForce.csv is flushed. The connectivity goes in when it differs from
+ * that of the last frame written, by the same version number the per-frame
+ * face files go by, so a restart carries it in its checkpoint.
+ */
+class BinaryTrajectory
+{
+public:
+    BinaryTrajectory(bool enabled, const std::string &path, DynamicMesh &mesh, const DynamicModel &model,
+                     const ProteinAssembly &assembly)
+        : enabled_(enabled), path_(path), mesh_(mesh), model_(model), assembly_(assembly)
+    {
+    }
+
+    bool enabled() const { return enabled_; }
+    const std::string &path() const { return path_; }
+
+    void start()
+    {
+        if (!enabled_)
+        {
+            return;
+        }
+        writer_.create(path_, single(), dynamics_trajectory_metadata(mesh_));
+        if (!slimed::trajectory_compression_available())
+        {
+            std::cout << "[run_dynamics_flat] This build has no zlib: " << path_
+                      << " is written uncompressed." << std::endl;
+        }
+    }
+
+    void resume()
+    {
+        if (enabled_)
+        {
+            writer_.resume(path_, single());
+            energyRowsWritten_ = 0;
+        }
+    }
+
+    /// @param withFaces Whether the connectivity is new since the last frame.
+    void write_frame(long long iteration, bool withFaces)
+    {
+        if (!enabled_)
+        {
+            return;
+        }
+        slimed::TrajectoryArrays frame = writer_.arrays();
+        dynamics_add_mesh_arrays(frame, mesh_, withFaces);
+        if (mesh_.param.localOutput)
+        {
+            dynamics_add_local_arrays(frame, mesh_, model_);
+        }
+        if (mesh_.param.proteinAssemblyEnabled)
+        {
+            assembly_.add_frame_arrays(frame);
+        }
+        writer_.write(slimed::TrajectoryChunkKind::Frame, iteration, frame);
+        dynamics_set_last_face_frame_topology_version(mesh_.topologyVersion);
+    }
+
+    /// The rows of the record not written yet.
+    void write_energies(long long iteration)
+    {
+        const std::size_t rows = model_.record.energyVec.size();
+        if (!enabled_ || rows <= energyRowsWritten_)
+        {
+            return;
+        }
+        slimed::TrajectoryArrays chunk = writer_.arrays();
+        dynamics_add_energy_rows(chunk, model_, energyRowsWritten_, rows);
+        writer_.write(slimed::TrajectoryChunkKind::Energy, iteration, chunk);
+        energyRowsWritten_ = rows;
+    }
+
+private:
+    bool single() const { return mesh_.param.trajectoryPrecision != "double"; }
+
+    bool enabled_;
+    std::string path_;
+    DynamicMesh &mesh_;
+    const DynamicModel &model_;
+    const ProteinAssembly &assembly_;
+    slimed::TrajectoryWriter writer_;
+    std::size_t energyRowsWritten_ = 0;
 };
 
 /// Puts back the signal handlers a checkpointing run installed, however
@@ -189,10 +282,11 @@ void run_dynamics_flat(std::string param_filename) {
     DynamicMesh mesh(inputParam);
     // The generated flat sheet, or the mesh files when the parameters name them.
     setup_mesh_from_parameters(mesh);
-    if (!mesh_comes_from_files(mesh.param))
+    if (mesh_is_generated_sheet(mesh.param))
     {
         // The generated sheet is lifted off z = 0. An imported mesh keeps the
-        // geometry its file gave it.
+        // geometry its file gave it, and the generated sphere stays centred
+        // on the origin.
         for (Vertex& vertex: mesh.vertices){
             vertex.coord.set(2, 0, 10.0);
         }
@@ -307,6 +401,37 @@ void run_dynamics_flat(std::string param_filename) {
         // The pushed region, so an analysis can tell it from the rest.
         model.write_external_force_vertices_csv(param_filename + "external_force_vertices.csv");
     }
+    // The trajectory as text files, as one binary file, or as both
+    // (Param::trajectoryFormat). The small logs are text in every case.
+    const bool writesCsv = (mesh.param.trajectoryFormat != "binary");
+    BinaryTrajectory binaryTrajectory(mesh.param.trajectoryFormat != "csv",
+                                      "trajectory" + param_filename + ".sltrj", mesh, model, assembly);
+    // The frame of a run's starting state, in whichever form: the same for
+    // a fresh run and for a seeded one.
+    auto write_first_frame = [&](int iteration) {
+        binaryTrajectory.start();
+        if (!mesh.param.meshpointOutput) {
+            return;
+        }
+        if (writesCsv) {
+            dynamics_create_trajectory_files(mesh, param_filename);
+            if (mesh.param.localOutput) {
+                // The local quantities of the same frames: per-face energies
+                // and per-vertex forces, as the model stores them.
+                dynamics_create_local_files(mesh, model, param_filename);
+            }
+            if (mesh.param.edgeFlipEnabled) {
+                // The baseline a later frame is compared against. Only for a
+                // run whose connectivity can move: with flips off this file
+                // would be a byte-for-byte copy of the face.csv written
+                // above, and a run that was reproducing an earlier one would
+                // find an output it did not have before.
+                dynamics_output_face_frame(mesh, param_filename, iteration);
+            }
+        }
+        binaryTrajectory.write_frame(iteration, true);
+    };
+
     // The bead log: one row per trajectory frame, the first for the
     // configuration before any step.
     const std::string beadLogPath = param_filename + "bead.csv";
@@ -351,28 +476,17 @@ void run_dynamics_flat(std::string param_filename) {
         std::remove(assemblyLogPath.c_str());
         std::remove(proteinsPath.c_str());
         assembly.append_log(assemblyLogPath, 0);
-        assembly.append_frame(proteinsPath, 0);
+        if (writesCsv) {
+            assembly.append_frame(proteinsPath, 0);
+        }
     }
 
     ///////////////////////////////////////
     mesh.update_vertices_mat_with_vector(); //Update matMesh
     mesh.apply_mesh_to_surface(); //Update matSurface -- dense or sparse, per surfaceSolver
 
-    if (mesh.param.meshpointOutput && freshStart) {
-        dynamics_create_trajectory_files(mesh, param_filename);
-        if (mesh.param.localOutput) {
-            // The local quantities of the same frames: per-face energies and
-            // per-vertex forces, as the model stores them.
-            dynamics_create_local_files(mesh, model, param_filename);
-        }
-        if (mesh.param.edgeFlipEnabled) {
-            // The baseline a later frame is compared against. Only for a run
-            // whose connectivity can move: with flips off this file would be a
-            // byte-for-byte copy of the face.csv written above, and a run that
-            // was reproducing an earlier one would find an output it did not
-            // have before.
-            dynamics_output_face_frame(mesh, param_filename, 0);
-        }
+    if (freshStart) {
+        write_first_frame(0);
     }
 
     // One line per flip attempt, accepted or not. Held for the whole run and
@@ -419,8 +533,13 @@ void run_dynamics_flat(std::string param_filename) {
     // lengths of, and a restart cuts back to them.
     const std::string energyForcePath = "EnergyForce.csv";
     std::vector<std::string> appendedOutputs;
-    appendedOutputs.push_back(energyForcePath);
-    if (mesh.param.meshpointOutput) {
+    if (writesCsv) {
+        appendedOutputs.push_back(energyForcePath);
+    }
+    if (binaryTrajectory.enabled()) {
+        appendedOutputs.push_back(binaryTrajectory.path());
+    }
+    if (mesh.param.meshpointOutput && writesCsv) {
         appendedOutputs.push_back("meshpoint" + param_filename + ".csv");
         appendedOutputs.push_back("surfacepoint" + param_filename + ".csv");
         if (mesh.param.localOutput) {
@@ -433,13 +552,21 @@ void run_dynamics_flat(std::string param_filename) {
     }
     if (mesh.param.proteinAssemblyEnabled) {
         appendedOutputs.push_back(assemblyLogPath);
-        appendedOutputs.push_back(proteinsPath);
+        if (writesCsv) {
+            appendedOutputs.push_back(proteinsPath);
+        }
     }
     if (mesh.param.edgeFlipEnabled) {
         appendedOutputs.push_back(edgeFlipLogPath);
     }
 
     EnergyForceLog energyForceLog(energyForcePath);
+    auto flush_energies = [&](long long iteration) {
+        if (writesCsv) {
+            energyForceLog.flush(model);
+        }
+        binaryTrajectory.write_energies(iteration);
+    };
     // Rows reach EnergyForce.csv at every trajectory frame; a run that
     // writes no frames, every thousand steps.
     const int energyForceFlushInterval =
@@ -455,9 +582,10 @@ void run_dynamics_flat(std::string param_filename) {
         slimed::load_dynamics_checkpoint(mesh.param.restartInputFile, model, checkpointedAssembly, driverState);
         slimed::restore_output_lengths(driverState.outputLengths);
         remove_face_frames_after(param_filename, driverState.nextIteration);
-        if (mesh.param.meshpointOutput) {
+        if (mesh.param.meshpointOutput && writesCsv) {
             dynamics_resume_output_files(param_filename, mesh.param.localOutput);
         }
+        binaryTrajectory.resume();
         dynamics_set_last_face_frame_topology_version(driverState.lastFaceFrameTopologyVersion);
         edgeFlipTotals = driverState.edgeFlipTotals;
         // The rows up to the checkpoint are in the file; the record holds
@@ -465,7 +593,9 @@ void run_dynamics_flat(std::string param_filename) {
         record.areaTotal.clear();
         record.energyVec.clear();
         record.meanForce.clear();
-        energyForceLog.resume();
+        if (writesCsv) {
+            energyForceLog.resume();
+        }
         startIteration = static_cast<int>(driverState.nextIteration);
         lastCheckpointIteration = driverState.nextIteration;
         std::cout << "[run_dynamics_flat] Restarted from " << mesh.param.restartInputFile << " at iteration "
@@ -496,24 +626,22 @@ void run_dynamics_flat(std::string param_filename) {
             std::remove(assemblyLogPath.c_str());
             std::remove(proteinsPath.c_str());
             assembly.append_log(assemblyLogPath, startIteration);
-            assembly.append_frame(proteinsPath, startIteration);
-        }
-        if (mesh.param.meshpointOutput) {
-            dynamics_create_trajectory_files(mesh, param_filename);
-            if (mesh.param.localOutput) {
-                dynamics_create_local_files(mesh, model, param_filename);
-            }
-            if (mesh.param.edgeFlipEnabled) {
-                dynamics_output_face_frame(mesh, param_filename, startIteration);
+            if (writesCsv) {
+                assembly.append_frame(proteinsPath, startIteration);
             }
         }
-        energyForceLog.start();
-        energyForceLog.flush(model);
+        write_first_frame(startIteration);
+        if (writesCsv) {
+            energyForceLog.start();
+        }
+        flush_energies(startIteration);
         std::cout << "[run_dynamics_flat] Seeded from " << mesh.param.seedStateFile << ": a new trajectory from iteration "
                   << startIteration << " of " << mesh.param.maxIterations << "." << std::endl;
     } else {
-        energyForceLog.start();
-        energyForceLog.flush(model);
+        if (writesCsv) {
+            energyForceLog.start();
+        }
+        flush_energies(0);
     }
 
     // Flush what the run has appended, record how long each output is, and
@@ -524,7 +652,7 @@ void run_dynamics_flat(std::string param_filename) {
             edgeFlipLog.clear();
         }
         dynamics_flush_output_files();
-        energyForceLog.flush(model);
+        flush_energies(nextIteration);
         driverState.nextIteration = nextIteration;
         driverState.edgeFlipTotals = edgeFlipTotals;
         driverState.lastFaceFrameTopologyVersion = dynamics_last_face_frame_topology_version();
@@ -608,10 +736,23 @@ void run_dynamics_flat(std::string param_filename) {
             // A frame every step is only affordable for short runs: at the
             // 10^6-10^7 iterations an equilibrium spectrum needs, one line per
             // step per vertex runs to tens of gigabytes.
-            dynamics_output_trajectory_files(mesh, param_filename);
-            if (mesh.param.localOutput) {
-                dynamics_output_local_frame(mesh, model, param_filename);
+            const bool facesAreNew =
+                (mesh.topologyVersion != dynamics_last_face_frame_topology_version());
+            if (writesCsv) {
+                dynamics_output_trajectory_files(mesh, param_filename);
+                if (mesh.param.localOutput) {
+                    dynamics_output_local_frame(mesh, model, param_filename);
+                }
+                if (mesh.param.edgeFlipEnabled) {
+                    // Beside the frame, and only when the connectivity moved
+                    // since the last one: a coordinate frame of a fluid run is
+                    // meaningless without the triangles it belongs to.
+                    dynamics_output_face_frame(mesh, param_filename, model.iteration + 1);
+                }
             }
+            // Here, with the text frames: the bead log below evaluates the
+            // bead's force again, on the coordinates of after the step.
+            binaryTrajectory.write_frame(model.iteration + 1, facesAreNew);
             if (mesh.param.beadEnabled) {
                 // The wall re-evaluated on the frame just written, at the
                 // centre the step used.
@@ -627,22 +768,18 @@ void run_dynamics_flat(std::string param_filename) {
                     model.append_lipid_face_frame(lipidFacePath);
                 }
             }
-            if (mesh.param.edgeFlipEnabled) {
-                // Beside the frame, and only when the connectivity moved since
-                // the last one: a coordinate frame of a fluid run is
-                // meaningless without the triangles it belongs to.
-                dynamics_output_face_frame(mesh, param_filename, model.iteration + 1);
-            }
             if (mesh.param.proteinAssemblyEnabled) {
                 assembly.append_log(assemblyLogPath, model.iteration + 1);
-                assembly.append_frame(proteinsPath, model.iteration + 1);
+                if (writesCsv) {
+                    assembly.append_frame(proteinsPath, model.iteration + 1);
+                }
             }
         }
 
         // Record the Energy and nodal Force
         record.add(mesh.param.area, mesh.param.energy, mesh.calculate_mean_force());
         if ((model.iteration + 1) % energyForceFlushInterval == 0) {
-            energyForceLog.flush(model);
+            flush_energies(model.iteration + 1);
         }
 
         mesh.Compute_Energy_And_Force();
@@ -841,8 +978,10 @@ void run_dynamics_flat(std::string param_filename) {
     }
 
     // Output Energy and meanforce: the rows not yet in EnergyForce.csv.
-    energyForceLog.flush(model);
-    energyForceLog.close();
+    flush_energies(model.iteration);
+    if (writesCsv) {
+        energyForceLog.close();
+    }
 
     // write final vertices csv. Not for a run stopped by a signal: it is not
     // at its last step, and before it could checkpoint such a run was killed

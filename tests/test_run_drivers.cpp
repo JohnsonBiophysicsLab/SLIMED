@@ -10,6 +10,8 @@
  */
 #include "test_run_drivers.hpp"
 
+#include "io/Trajectory_file.hpp"
+
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
@@ -1007,4 +1009,167 @@ TEST(RunDriversDynamicsTest, AnUnknownSubstepNoiseModeIsRefused)
     {
         EXPECT_NE(std::string(error.what()).find("meshForceSubstepNoise"), std::string::npos) << error.what();
     }
+}
+
+// ---------------------------------------------------------------------------
+// The binary trajectory (Param::trajectoryFormat)
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+/// A fluid sheet with every kind of frame the membrane has; frames every
+/// second step of nine, so the last step is not one.
+std::vector<std::string> fluid_trajectory_run()
+{
+    return {"maxIterations = 9",
+            "VERBOSE_MODE = false",
+            "boundaryType = Periodic",
+            "surfaceSolver = iterative",
+            "lFace = 5.0",
+            "sideX = 60.0",
+            "sideY = 60.0",
+            "setRelaxAreaToDefault = true",
+            "meshpointOutput = true",
+            "meshpointOutputInterval = 2",
+            "localOutput = true",
+            "timeStep = 0.001",
+            "diffConst = 1.0",
+            "edgeFlipEnabled = true",
+            "edgeFlipAttemptRate = 500.0",
+            "edgeFlipInterval = 1",
+            "edgeSpringEnabled = true",
+            "edgeTetherShape = flat",
+            "edgeTetherMinRatio = 0.5",
+            "edgeTetherMaxRatio = 2.0",
+            "edgeSpringConstant = 83.4",
+            "randomSeed = 7"};
+}
+
+/// The text holds @p digits of the stored number.
+void expect_same_numbers(const std::vector<double> &text, const slimed::TrajectoryArray *stored, int digits,
+                         const std::string &what)
+{
+    ASSERT_NE(stored, nullptr) << what;
+    ASSERT_EQ(text.size(), stored->values.size()) << what;
+    const double tolerance = 0.51 * std::pow(10.0, 1 - digits);
+    for (std::size_t i = 0; i < text.size(); i++)
+    {
+        ASSERT_NEAR(text[i], stored->values[i], tolerance * std::fabs(text[i])) << what << " number " << i;
+    }
+}
+
+} // namespace
+
+TEST(RunDriversDynamicsTest, TheBinaryTrajectoryHoldsWhatTheTextFilesDo)
+{
+    ScratchRunDirectory dir;
+    write_params("t", with(fluid_trajectory_run(), {"trajectoryFormat = both", "trajectoryPrecision = double"}));
+    run_dynamics_flat("t");
+    // The text trajectory's streams outlive the driver and hold its last rows.
+    dynamics_flush_output_files();
+
+    const auto mesh = read_numeric_csv("meshpointt.csv", 0);
+    const auto surface = read_numeric_csv("surfacepointt.csv", 0);
+    const auto faceEnergy = read_numeric_csv("faceenergyt.csv", 0);
+    const auto vertexForce = read_numeric_csv("vertexforcet.csv", 0);
+    const auto energy = read_numeric_csv("EnergyForce.csv", 1);
+    ASSERT_EQ(mesh.size(), 5u);
+    ASSERT_EQ(energy.size(), 10u);
+
+    std::size_t frame = 0;
+    std::size_t faceFrames = 0;
+    std::size_t energyRow = 0;
+    for (const slimed::TrajectoryChunk &chunk : slimed::read_trajectory_file("trajectoryt.sltrj"))
+    {
+        if (chunk.kind == slimed::TrajectoryChunkKind::Energy)
+        {
+            const slimed::TrajectoryArray *rows = chunk.find("energy");
+            ASSERT_NE(rows, nullptr);
+            for (std::size_t r = 0; r < rows->rows; r++, energyRow++)
+            {
+                ASSERT_LT(energyRow, energy.size());
+                for (std::size_t c = 0; c < 8; c++)
+                {
+                    const double text = energy[energyRow][c];
+                    EXPECT_NEAR(text, rows->values[8 * r + c], 1e-5 * std::fabs(text));
+                }
+            }
+        }
+        if (chunk.kind != slimed::TrajectoryChunkKind::Frame)
+        {
+            continue;
+        }
+        ASSERT_LT(frame, mesh.size());
+        EXPECT_EQ(chunk.iteration, static_cast<long long>(2 * frame));
+        expect_same_numbers(mesh[frame], chunk.find("mesh"), 8, "mesh");
+        expect_same_numbers(surface[frame], chunk.find("surface"), 8, "surface");
+        expect_same_numbers(faceEnergy[frame], chunk.find("face_energy"), 7, "face_energy");
+        expect_same_numbers(vertexForce[frame], chunk.find("vertex_force"), 7, "vertex_force");
+        // The connectivity is in the frames that have a face file.
+        const std::string faceFile = "tface_" + std::to_string(chunk.iteration) + ".csv";
+        ASSERT_EQ(chunk.find("faces") != nullptr, file_exists(faceFile)) << faceFile;
+        if (chunk.find("faces") != nullptr)
+        {
+            faceFrames++;
+            std::vector<double> corners;
+            for (const auto &row : read_numeric_csv(faceFile, 0))
+            {
+                corners.insert(corners.end(), row.begin(), row.end());
+            }
+            EXPECT_EQ(corners, chunk.find("faces")->values);
+        }
+        frame++;
+    }
+    EXPECT_EQ(frame, mesh.size());
+    EXPECT_EQ(energyRow, energy.size());
+    EXPECT_GT(faceFrames, 1u) << "no flip was accepted; change randomSeed until one is";
+}
+
+TEST(RunDriversDynamicsTest, ABinaryRunWritesNoLargeTextFileAndCanLeaveTheSurfaceOut)
+{
+    ScratchRunDirectory dir;
+    write_params("t", with(fluid_trajectory_run(), {"trajectoryFormat = binary", "trajectorySurfaceOutput = false"}));
+    run_dynamics_flat("t");
+    for (const char *file : {"meshpointt.csv", "surfacepointt.csv", "faceenergyt.csv", "vertexforcet.csv",
+                             "tface_0.csv", "EnergyForce.csv"})
+    {
+        EXPECT_FALSE(file_exists(file)) << file;
+    }
+    for (const char *file : {"trajectoryt.sltrj", "tface.csv", "tvertex_begin.csv", "tvertex_final.csv",
+                             "tEdgeFlips.csv"})
+    {
+        EXPECT_TRUE(file_exists(file)) << file;
+    }
+    int frames = 0;
+    for (const slimed::TrajectoryChunk &chunk : slimed::read_trajectory_file("trajectoryt.sltrj"))
+    {
+        if (chunk.kind == slimed::TrajectoryChunkKind::Frame)
+        {
+            frames++;
+            ASSERT_NE(chunk.find("mesh"), nullptr);
+            EXPECT_EQ(chunk.find("mesh")->type, 'f');
+            EXPECT_EQ(chunk.find("surface"), nullptr);
+        }
+    }
+    EXPECT_EQ(frames, 5);
+}
+
+TEST(RunDriversDynamicsTest, TheTextRunWritesNoBinaryFile)
+{
+    ScratchRunDirectory dir;
+    write_params("t", fluid_trajectory_run());
+    run_dynamics_flat("t");
+    EXPECT_TRUE(file_exists("meshpointt.csv"));
+    EXPECT_FALSE(file_exists("trajectoryt.sltrj"));
+}
+
+TEST(RunDriversDynamicsTest, UnknownTrajectoryKeysAreRefused)
+{
+    ScratchRunDirectory dir;
+    write_params("t", with(fluid_trajectory_run(), {"trajectoryFormat = hdf5"}));
+    EXPECT_THROW(run_dynamics_flat("t"), std::invalid_argument);
+    write_params("t", with(fluid_trajectory_run(), {"trajectoryPrecision = half"}));
+    EXPECT_THROW(run_dynamics_flat("t"), std::invalid_argument);
+    EXPECT_FALSE(file_exists("trajectoryt.sltrj"));
 }

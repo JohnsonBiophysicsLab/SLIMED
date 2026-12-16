@@ -178,7 +178,18 @@ struct Param
     // membrane size and axes division
     double sideX = 100.0;                           ///< X-axis length for flat membrane
     double sideY = 100.0;                           ///< Y-axis length for flat membrane
-    double radius = 25.0;                          ///< Radius for spherical membrane
+    /**
+     * @brief Build a closed sphere in place of the flat sheet (`isSphere`).
+     *
+     * A geodesic icosphere of limit-surface radius `radius` (`rSphere`)
+     * meshed at about lFace: 10 n^2 + 2 vertices, twelve of them at valence
+     * 5 (mesh/Sphere_mesh.hpp). Every vertex is free, so it needs
+     * boundaryType = Mixed, the mode in which the boundary is a property of
+     * the vertices and not of a grid position. Off by default: every input
+     * written before it existed builds the sheet it always did.
+     */
+    bool isSphere = false;
+    double radius = 25.0;                          ///< Radius for spherical membrane (rSphere)
     double lFace = 5.0;                           ///< lFace
     int nFaceX = -1;                        ///< Number of faces (edges) along X axis for flat membrane
     int nFaceY = -1;                        ///< Number of faces (edges) along Y axis for flat membrane
@@ -335,6 +346,28 @@ struct Param
     bool xyzOutput = true;                                       ///< Whether to output XYZ coordinates of vertices
     bool meshpointOutput = true;                                 ///< Whether to output meshpoints
     int meshpointOutputInterval = 1;                             ///< Write a trajectory frame every N dynamics iterations
+    /**
+     * @brief How the dynamics driver writes its trajectory: csv | binary | both.
+     *
+     * csv: the text files it always wrote. binary: one compressed file,
+     * trajectory<name>.sltrj, in their place -- the frames of
+     * meshpoint/surfacepoint<name>.csv, <name>face_<n>.csv,
+     * <name>proteins.csv, with localOutput faceenergy/vertexforce<name>.csv,
+     * and the rows of EnergyForce.csv. The small logs (box, assembly, bead,
+     * lipid, flips) are text in every case. both: for checking one against
+     * the other. See docs/binary_trajectory.md; run_flat does not read it.
+     */
+    std::string trajectoryFormat = "csv";
+    /// The reals of the binary trajectory: single (float32, relative error
+    /// 6e-8, what the eight digits of the text frames keep) | double (exact).
+    std::string trajectoryPrecision = "single";
+    /// Whether the binary frames hold the limit surface of
+    /// surfacepoint<name>.csv beside the control points. Without it the file
+    /// is about half the size and the reader evaluates the surface of the
+    /// control points. That is the stored one on a clamped sheet, but not
+    /// where the step copies periodic images or rescales the elastic box:
+    /// the stored surface is from before those.
+    bool trajectorySurfaceOutput = true;
     bool isEnergyHarmonicBondIncluded = false;                    ///< Whether to include energy of spline points
     std::vector<Matrix> scaffoldingPoints;                       ///< List of spline points
     std::vector<int> scaffoldingPoints_correspondingVertexIndex; ///< Corresponding vertex indices for spline points
